@@ -137,6 +137,20 @@ func desktop_disc() {
     return b
 }
 
+func icon_path(id) { return suite_home() + "/icons/" + id + ".svg" }
+
+// write_icon puts the bundled icon for id in the suite home and returns what
+// the menu entry's Icon= should say. An app without a bundled icon (one only
+// a server catalog knows) keeps the theme's generic one.
+func write_icon(id) {
+    svg := app_icon_svg(id)
+    if svg == "" { return "applications-science" }
+    mkdir(suite_home() + "/icons")
+    write_file(icon_path(id), svg)
+    if read_file(icon_path(id)) != svg { return "applications-science" }
+    return icon_path(id)
+}
+
 func write_desktop_file(id, app, bin) {
     d := desktop_dir()
     system("mkdir -p '" + d + "'")
@@ -159,7 +173,10 @@ func write_desktop_file(id, app, bin) {
     body = body + "Environment=MACHIN_365_HOME=" + suite_home() + "\n"
     bp := env("MACHIN_365_BKN_PORT")
     if bp != "" { body = body + "Environment=MACHIN_365_BKN_PORT=" + bp + "\n" }
-    body = body + "Icon=applications-science\n"
+    body = body + "Icon=" + write_icon(id) + "\n"
+    // ties the app's open window to this entry, so the dock and the window
+    // switcher show the same icon (the window class is the binary's name)
+    body = body + "StartupWMClass=" + app.bin + "\n"
     body = body + "Categories=Office;\n"
     body = body + "Terminal=false\n"
     fname := desktop_name(id)

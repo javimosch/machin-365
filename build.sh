@@ -39,6 +39,17 @@ print("    s = " + json.dumps(sys.argv[1], ensure_ascii=False))
 print("}")
 PY
 
+# App icons for the menu entries: icons/<id>.svg, bundled like the catalog.
+python3 - <<'PY' > src/icons_gen.src
+import glob, json, os
+print("func app_icon_svg(id) (s) {")
+print('    s = ""')
+for p in sorted(glob.glob("icons/*.svg")):
+    name = os.path.splitext(os.path.basename(p))[0]
+    print("    if id == %s { s = %s }" % (json.dumps(name), json.dumps(open(p).read(), ensure_ascii=False)))
+print("}")
+PY
+
 "$MACHIN" encode src/*.src > build/machin-365.mfl
 "$MACHIN" build build/machin-365.mfl -o build/machin-365 --static
 echo "built build/machin-365"

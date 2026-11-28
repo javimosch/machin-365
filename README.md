@@ -108,8 +108,8 @@ needs a [machin-desktop](https://github.com/javimosch/machin-desktop)
 checkout:
 
 ```sh
-launcher/build.sh          # -> build/machin-launcher
-build/machin-launcher      # uses ~/.local/bin/machin-365, else PATH;
+launcher/install.sh        # build, then add to ~/.local/bin and the app menu
+machin-launcher            # uses ~/.local/bin/machin-365, else PATH;
                            # override with MACHIN_365_BIN
 ```
 
