@@ -14,8 +14,8 @@ mkdir -p "$data/applications"
 cat > "$data/applications/machin-launcher.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=machin-365
-Comment=Open and install the machin-365 apps
+Name=Machin 365
+Comment=Install and open your Machin 365 apps
 Exec="$bin"
 Icon=$icon
 StartupWMClass=machin-launcher

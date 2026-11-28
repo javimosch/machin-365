@@ -1,5 +1,24 @@
 # machin-365
 
+## What is Machin 365?
+
+A small set of desktop apps, with one place to install and open them. It is
+open source.
+
+- **Tasks** keeps your to-do list. It works without an internet connection.
+- **Chat** lets people talk live in a room. It needs a chat server, and the
+  app does not save messages.
+- **No account needed** to use Tasks on your computer. You need one only to
+  sync with a server.
+- **Your tasks are saved on your computer.** If you set up sync, a copy also
+  goes to the server you sign in to. Setting up sync takes a terminal for now.
+- **Usage counts** are sent by default: anonymous, with the version, system
+  type, command used and whether it failed, never your tasks or messages. Turn
+  them off with `machin-365 telemetry --off`.
+
+The rest of this page is for people installing from a terminal or building the
+suite.
+
 The Machin app suite: one CLI that installs and runs the machin-* desktop apps,
 with optional sync to a [machin-bkn](https://github.com/javimosch/machin-bkn)
 server. 100% open source.
@@ -100,12 +119,12 @@ session is scoped to it automatically).
 
 ## Launcher
 
-A small desktop window over the CLI: list the apps, install and open them,
-start or stop the local backend, and see the account and whether a sync
-process is running (not whether its last pass succeeded). The backend itself
-is installed from a terminal (`service install`). It is built from source and
-needs a [machin-desktop](https://github.com/javimosch/machin-desktop)
-checkout:
+The **Machin 365** window: install and open the apps (**Home**), start or stop
+storage (the local bkn) and see the sync and account state (**Settings**, which
+cannot tell whether the last sync worked), and read what the suite is (**What
+is Machin 365?**). It starts maximized. Storage itself is installed from a
+terminal (`service install`). It is built from source and needs a
+[machin-desktop](https://github.com/javimosch/machin-desktop) checkout:
 
 ```sh
 launcher/install.sh        # build, then add to ~/.local/bin and the app menu

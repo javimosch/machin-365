@@ -81,3 +81,44 @@ func last_error(out) (msg) {
         i = i + 1
     }
 }
+
+// plain-language description of the apps the launcher knows; others keep the
+// catalog's own text
+func app_blurb(id, fallback) {
+    if id == "tasks" { return "Keep a to-do list. It works without an internet connection." }
+    if id == "chat" { return "Talk live in chat rooms. Needs a chat server, and the app does not save messages." }
+    return fallback
+}
+
+// the Sync row. `running` is 1 when a sync process holds the suite lock, which
+// says nothing about whether its last pass worked.
+func sync_title(running, account) {
+    if running == 1 { return "A sync process is running" }
+    if account == "Not signed in" || has_prefix(account, "Signed out of ") { return "Sync is off" }
+    return "Sync is not running"
+}
+
+func sync_detail(running, account) {
+    if running == 1 { return account + ". This does not show whether the last sync worked." }
+    if account == "Not signed in" { return "You are not signed in. Setting up sync is done from a terminal for now." }
+    if has_prefix(account, "Signed out of ") { return account + ". Signing in is done from a terminal for now." }
+    if account == "Account status unknown" || account == "" { return "The account status could not be read." }
+    return account + ". To sync, run machin-365 sync in a terminal."
+}
+
+// the Home notice when apps cannot rely on storage; "" when there is nothing
+// to say (running, or not checked yet)
+func storage_notice(backend) {
+    if backend == "stopped" { return "Storage on this computer is stopped" }
+    if backend == "missing" { return "Storage is not set up yet" }
+    if backend == "foreign" { return "Storage cannot start: another setup is using its port" }
+    return ""
+}
+
+// "v0.4.0-3-g80e70a6" (a build past its tag) reads as "0.4.0"
+func short_version(v) {
+    if has_prefix(v, "v") { v = substr(v, 1, len(v)) }
+    dash := index(v, "-")
+    if dash > 0 { v = substr(v, 0, dash) }
+    return v
+}

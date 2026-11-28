@@ -15,6 +15,7 @@ type Ev struct {
     account string
     sync int        // status: 1 when a sync process holds the suite lock
     running string  // status: ",id,id," of the apps that are open
+    version string  // status: the suite's version
 }
 
 var g_ch = make(chan Ev)    // unbounded: a worker never blocks on the UI
@@ -82,13 +83,14 @@ func status_worker() {
     g_ch <- Ev{kind: "status", id: "", code: cc, text: err, apps: apps,
         backend: parse_backend(backend), account: parse_account(account),
         sync: sync_running(home),
-        running: running_apps(home, parse_catalog(apps))}
+        running: running_apps(home, parse_catalog(apps)),
+        version: field(config, "version")}
     wake()
 }
 
 func report(kind, id, code, text) {
     g_ch <- Ev{kind: kind, id: id, code: code, text: text, apps: "",
-        backend: "", account: "", sync: 0, running: ""}
+        backend: "", account: "", sync: 0, running: "", version: ""}
     wake()
 }
 

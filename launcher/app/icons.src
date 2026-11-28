@@ -1,0 +1,65 @@
+// icons.src — the app icons, drawn from rectangles (mdk has no image element).
+// They follow ../../icons/*.svg, on the same 224-unit tile.
+
+// a filled box at (x, y) of the tile, in tile units scaled by k
+func px(k, x, y, w, h, r, c) {
+    col()
+    at(x * k, y * k)
+    size(w * k, h * k)
+    radius(r * k)
+    bg(c)
+    end()
+}
+
+// a tick: dots along two strokes, since only axis-aligned boxes can be drawn
+func tick(k, x, y) {
+    i := 0
+    while i <= 8 {
+        t := float(i) / 8.0
+        px(k, x + 16.0 * t, y + 16.0 * t, 18.0, 18.0, 9.0, 0xFFFFFFFF)
+        i = i + 1
+    }
+    i = 0
+    while i <= 14 {
+        t := float(i) / 14.0
+        px(k, x + 16.0 + 28.0 * t, y + 16.0 - 32.0 * t, 18.0, 18.0, 9.0, 0xFFFFFFFF)
+        i = i + 1
+    }
+}
+
+func app_icon(id, name, d) {
+    if id != "tasks" && id != "chat" && id != "launcher" {
+        avatar(name, d)
+        return
+    }
+    k := d / 224.0
+    color := 0x6E56CFFF
+    if id == "tasks" { color = 0x2E9E6BFF }
+    if id == "chat" { color = 0x2F7FD6FF }
+    col()
+    size(d, d)
+    radius(52.0 * k)
+    bg(color)
+        if id == "tasks" {
+            tick(k, 37.0, 61.0)
+            tick(k, 37.0, 141.0)
+            px(k, 111.0, 63.0, 76.0, 18.0, 9.0, 0xFFFFFFFF)
+            px(k, 111.0, 143.0, 76.0, 18.0, 9.0, 0xFFFFFFFF)
+        } else if id == "chat" {
+            px(k, 36.0, 48.0, 152.0, 106.0, 28.0, 0xFFFFFFFF)
+            i := 0
+            while i < 40 {
+                px(k, 64.0, 150.0 + float(i), 44.0 - 1.1 * float(i), 1.6, 0.0, 0xFFFFFFFF)
+                i = i + 1
+            }
+            px(k, 64.0, 90.0, 24.0, 24.0, 12.0, color)
+            px(k, 100.0, 90.0, 24.0, 24.0, 12.0, color)
+            px(k, 136.0, 90.0, 24.0, 24.0, 12.0, color)
+        } else {
+            px(k, 46.0, 46.0, 58.0, 58.0, 14.0, 0xFFFFFFFF)
+            px(k, 120.0, 46.0, 58.0, 58.0, 14.0, 0xFFFFFFFF)
+            px(k, 46.0, 120.0, 58.0, 58.0, 14.0, 0xFFFFFFFF)
+            px(k, 120.0, 120.0, 58.0, 58.0, 29.0, 0xFFFFFFFF)
+        }
+    end()
+}

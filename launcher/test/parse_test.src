@@ -26,5 +26,21 @@ func main() {
     assert_eq_str(last_error("one\ntwo\n[telemetry] x\n"), "two", "fallback to last line")
     assert_eq_str(last_error(""), "", "nothing")
 
+
+    assert_eq_str(app_blurb("other", "from catalog"), "from catalog", "unknown app keeps catalog text")
+    assert_eq_str(sync_title(0, "Not signed in"), "Sync is off", "signed out of everything")
+    assert_eq_str(sync_title(0, "Signed out of https://s"), "Sync is off", "signed out")
+    assert_eq_str(sync_title(0, "a@b.c on https://s"), "Sync is not running", "signed in, idle")
+    assert_eq_str(sync_title(1, "a@b.c on https://s"), "A sync process is running", "running")
+    assert(index(sync_detail(1, "x"), "does not show") >= 0, "running makes no success claim")
+    assert_eq_str(sync_detail(0, "a@b.c on https://s"), "a@b.c on https://s. To sync, run machin-365 sync in a terminal.", "how to sync")
+    assert_eq_str(storage_notice("running"), "", "no notice when running")
+    assert_eq_str(storage_notice(""), "", "no notice before the first check")
+    assert_eq_str(storage_notice("stopped"), "Storage on this computer is stopped", "stopped")
+
+    assert_eq_str(short_version("v0.4.0-3-g80e70a6"), "0.4.0", "build past a tag")
+    assert_eq_str(short_version("v0.4.0"), "0.4.0", "tag")
+    assert_eq_str(short_version("unknown"), "unknown", "no version")
+
     test_summary()
 }
