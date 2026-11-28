@@ -1,0 +1,103 @@
+// suite.src — everything that runs machin-365. The launcher only drives the
+// CLI; it never reads or writes suite files, except to look for a live sync.
+//
+// Each command runs in its own goroutine and reports on g_ch, which the UI
+// thread drains. Goroutines never write globals, and each one returns when
+// its command does, which is what frees its memory.
+
+type Ev struct {
+    kind string     // "status", "action" or "closed"
+    id string
+    code int
+    text string
+    apps string     // status: raw `catalog` output
+    backend string
+    account string
+    sync int        // status: 1 when a sync process holds the suite lock
+}
+
+var g_ch = make(chan Ev)    // unbounded: a worker never blocks on the UI
+
+func sh_quote(s) { return "'" + replace(s, "'", "'\\''") + "'" }
+
+// $MACHIN_365_BIN, else install.sh's location, else PATH. Menu launchers
+// often run without ~/.local/bin on PATH.
+func suite_bin() {
+    b := env("MACHIN_365_BIN")
+    if b != "" { return b }
+    b = env("HOME") + "/.local/bin/machin-365"
+    if file_size(b) > 0 { return b }
+    return "machin-365"
+}
+
+func cli(args) { return sh_quote(suite_bin()) + " " + args }
+
+// Status polls run every few seconds: they must not each be counted as a
+// use of the suite, so telemetry is off for them. Actions the user clicks
+// keep the user's own telemetry setting.
+func poll(args) (code, out) {
+    c, o, e := exec("MACHIN_365_TELEMETRY=0 " + cli(args))
+    code = c
+    out = o
+    if c != 0 { out = o + e }
+}
+
+func sync_running(home) {
+    if home == "" { return 0 }
+    pid := parse_int(trim(read_file(home + "/.sync.lock/pid")))
+    if pid <= 0 { return 0 }
+    if system("kill -0 " + str(pid) + " 2>/dev/null") == 0 { return 1 }
+    return 0
+}
+
+func status_worker() {
+    cc, apps := poll("catalog")
+    bc, backend := poll("service status")
+    ac, account := poll("auth status")
+    gc, config := poll("config")
+    err := ""
+    if cc != 0 {
+        err = last_error(apps)
+        apps = ""
+    }
+    g_ch <- Ev{kind: "status", id: "", code: cc, text: err, apps: apps,
+        backend: parse_backend(backend), account: parse_account(account),
+        sync: sync_running(field(config, "home"))}
+    wake()
+}
+
+func report(kind, id, code, text) {
+    g_ch <- Ev{kind: kind, id: id, code: code, text: text, apps: "",
+        backend: "", account: "", sync: 0}
+    wake()
+}
+
+// install, service start/stop: run to completion, report the outcome
+func action_worker(id, args) {
+    code, out, errs := exec(cli(args))
+    msg := ""
+    if code != 0 { msg = last_error(out + "\n" + errs) }
+    report("action", id, code, msg)
+}
+
+// `run` stays attached until the app closes, so this goroutine lives as long
+// as the app does. setsid keeps the app alive if the launcher's terminal goes.
+func run_worker(id) {
+    log := "/tmp/machin-365-launcher-XXXXXX"
+    mc, path, me := exec("mktemp " + log)
+    path = trim(path)
+    if mc != 0 || path == "" {
+        report("closed", id, 1, "cannot create a log file in /tmp")
+        return
+    }
+    // The shell removes the log after a clean exit itself: it outlives the
+    // launcher if that is closed first.
+    q := sh_quote(path)
+    code := system("setsid -w " + cli("run " + sh_quote(id)) + " >" + q + " 2>&1 && rm -f " + q)
+    msg := ""
+    if code != 0 {
+        msg = last_error(read_file(path))
+        x := system("rm -f " + q)
+    }
+    report("closed", id, code, msg)
+}

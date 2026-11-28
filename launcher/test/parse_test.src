@@ -1,0 +1,30 @@
+// Run from launcher/:  machin test app/parse.src test/parse_test.src
+// The sample outputs are what machin-365 v0.4.0 prints.
+
+func main() {
+    cat := "tasks\tTasks\tdesktop\tinstalled 0.2.1\tTask list\nchat\tChat\tdesktop\tavailable\tRoom chat\nsite\tSite\tweb\tavailable\tx\n"
+    apps := parse_catalog(cat)
+    assert_eq_int(len(apps), 2, "desktop apps only")
+    assert_eq_str(apps[0].id, "tasks", "id")
+    assert_eq_str(apps[1].name, "Chat", "name")
+    assert(is_installed(apps[0].state), "installed")
+    assert(!is_installed(apps[1].state), "available")
+    assert_eq_int(len(parse_catalog("")), 0, "empty catalog")
+
+    assert_eq_str(parse_backend("bkn: running at http://127.0.0.1:17630 (pid 1)\ndb:  /x\n"), "running", "running")
+    assert_eq_str(parse_backend("bkn: not running\n"), "stopped", "stopped")
+    assert_eq_str(parse_backend("bkn: not running\nhint: no bkn installed — run: machin-365 service install\n"), "missing", "missing")
+    assert_eq_str(parse_backend("bkn: port 17630 serves a different bkn (pid 2) — not this home's instance\n"), "foreign", "foreign")
+    assert_eq_str(parse_backend(""), "unknown", "no output")
+
+    assert_eq_str(parse_account("not configured — run: machin-365 auth login\n"), "Not signed in", "unconfigured")
+    assert_eq_str(parse_account("server:  https://s\nemail:   a@b.c\norg:     o\ntoken:   present\n"), "a@b.c on https://s", "signed in")
+    assert_eq_str(parse_account("server:  https://s\nemail:   a@b.c\norg:     o\ntoken:   none\n"), "Signed out of https://s", "signed out")
+    assert_eq_str(parse_account(""), "Account status unknown", "no output")
+
+    assert_eq_str(last_error("machin-365: Tasks 0.2.1 cannot run on this host — not installed\n  detail\n"), "Tasks 0.2.1 cannot run on this host — not installed", "suite error line")
+    assert_eq_str(last_error("one\ntwo\n[telemetry] x\n"), "two", "fallback to last line")
+    assert_eq_str(last_error(""), "", "nothing")
+
+    test_summary()
+}

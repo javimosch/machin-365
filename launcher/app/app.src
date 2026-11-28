@@ -1,0 +1,203 @@
+// app.src — the machin-365 launcher: the apps in one place, with install and
+// open, and the state of the local backend and of sync.
+//
+// All state lives in the host store (globals assigned per frame would leak):
+//   apps            raw `catalog` output
+//   busy:<id>       "install" | "open" | "" — what is happening to an app
+//   err:<id>        why its last action failed
+//   busy:backend    1 while a service command runs
+
+var POLL_SECONDS = 3
+
+func apply(ev) {
+    if ev.kind == "status" {
+        set_int("polling", 0)
+        set_int("loaded", 1)
+        if ev.code == 0 { set_str("apps", ev.apps) }
+        set_str("suite_err", ev.text)
+        set_str("backend", ev.backend)
+        set_str("account", ev.account)
+        set_int("sync", ev.sync)
+        return
+    }
+    set_str("busy:" + ev.id, "")
+    set_str("err:" + ev.id, ev.text)
+    if ev.code != 0 && ev.text == "" {
+        set_str("err:" + ev.id, "failed with exit code " + str(ev.code))
+    }
+    set_int("polled_at", 0)     // show the effect right away
+}
+
+func drain() {
+    draining := true
+    while draining {
+        draining = false
+        select {
+        case ev := <-g_ch:
+            apply(ev)
+            draining = true
+        default:
+        }
+    }
+}
+
+func refresh_if_due() {
+    if state_int("wake_started", 0) == 0 {
+        set_int("wake_started", 1)
+        go wake_tick()
+    }
+    if state_int("polling", 0) == 0 && now() - state_int("polled_at", 0) >= POLL_SECONDS {
+        set_int("polling", 1)
+        set_int("polled_at", now())
+        go status_worker()
+    }
+}
+
+func start_action(id, verb, args) {
+    set_str("busy:" + id, verb)
+    set_str("err:" + id, "")
+    go action_worker(id, args)
+}
+
+func app_row(a) {
+    busy := state_str("busy:" + a.id, "")
+    err := state_str("err:" + a.id, "")
+    card()
+    fillw()
+        row()
+        fillw()
+        gap(12.0)
+        align(A_CENTER)
+            avatar(a.name, 36.0)
+            col()
+            grow(1.0)
+            gap(3.0)
+                text(a.name, 16.0)
+                bold()
+                text(a.state, 12.0)
+                fg(C_MUTED)
+            end()
+            if busy == "install" {
+                badge("installing…", C_ACCENT)
+            } else if busy == "open" {
+                badge("open", C_ACCENT)
+            } else if is_installed(a.state) {
+                if button("Open") {
+                    set_str("busy:" + a.id, "open")
+                    set_str("err:" + a.id, "")
+                    go run_worker(a.id)
+                }
+            } else {
+                if button_ghost("Install") {
+                    start_action(a.id, "install", "install " + sh_quote(a.id))
+                }
+            }
+        end()
+        para(a.desc, 12.0)
+        fg(C_MUTED)
+        if err != "" {
+            para(err, 12.0)
+            fg(C_DANGER)
+        }
+    end()
+}
+
+func status_panel() {
+    backend := state_str("backend", "")
+    busy := state_str("busy:backend", "")
+    err := state_str("err:backend", "")
+    card()
+    fillw()
+        row()
+        fillw()
+        gap(10.0)
+        align(A_CENTER)
+            text("Local backend", 14.0)
+            bold()
+            if backend == "running" {
+                badge("running", C_ACCENT)
+            } else if backend == "stopped" {
+                badge("stopped", C_DANGER)
+            } else if backend == "missing" {
+                badge("not installed", C_DANGER)
+            } else if backend == "foreign" {
+                badge("port in use", C_DANGER)
+            } else {
+                badge("unknown", C_SURFACE2)
+            }
+            spacer()
+            if busy != "" {
+                text("working…", 12.0)
+                fg(C_MUTED)
+            } else if backend == "running" {
+                if button_ghost("Stop") { start_action("backend", "stop", "service stop") }
+            } else if backend == "stopped" {
+                if button("Start") { start_action("backend", "start", "service start") }
+            }
+        end()
+        if backend == "missing" {
+            para("Install it from a terminal: machin-365 service install", 12.0)
+            fg(C_MUTED)
+        }
+        if backend == "foreign" {
+            para("Another suite home's backend is using the port.", 12.0)
+            fg(C_MUTED)
+        }
+        if err != "" {
+            para(err, 12.0)
+            fg(C_DANGER)
+        }
+        divider()
+        row()
+        fillw()
+        gap(10.0)
+        align(A_CENTER)
+            text("Sync", 14.0)
+            bold()
+            if state_int("sync", 0) == 1 {
+                badge("process running", C_ACCENT)
+            } else {
+                badge("not running", C_SURFACE2)
+            }
+            spacer()
+            text(state_str("account", ""), 12.0)
+            fg(C_MUTED)
+        end()
+    end()
+}
+
+func view() {
+    drain()
+    refresh_if_due()
+    apps := parse_catalog(state_str("apps", ""))
+    suite_err := state_str("suite_err", "")
+
+    col()
+    fill()
+    pad(20.0)
+    gap(14.0)
+        text("machin-365", 24.0)
+        bold()
+        if state_int("loaded", 0) == 0 {
+            text("Loading…", 14.0)
+            fg(C_MUTED)
+        } else {
+            if suite_err != "" {
+                para("Cannot read the app catalog: " + suite_err, 13.0)
+                fg(C_DANGER)
+                para("Set MACHIN_365_BIN if machin-365 is somewhere else.", 12.0)
+                fg(C_MUTED)
+            }
+            sv := scroll_view("apps")
+            fill()
+            gap(10.0)
+                i := 0
+                while i < len(apps) {
+                    app_row(apps[i])
+                    i = i + 1
+                }
+            end()
+            status_panel()
+        }
+    end()
+}

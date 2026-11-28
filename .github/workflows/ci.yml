@@ -38,3 +38,7 @@ jobs:
 
       - name: Regression tests
         run: ./test/run.sh
+
+      - name: Launcher parser tests
+        working-directory: launcher
+        run: machin test app/parse.src test/parse_test.src

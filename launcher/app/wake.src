@@ -1,0 +1,22 @@
+// wake.src — a release build sleeps until an SDL event arrives, so push one
+// when a worker has news, and once a second so the status stays current.
+
+extern "SDL3" {
+    fn SDL_PushEvent(ptr)
+}
+
+func wake() {
+    ev := alloc(128)        // sizeof(SDL_Event)
+    poke_u32(ev, 0, 32768)  // SDL_EVENT_USER
+    SDL_PushEvent(ev)
+    free(ev)
+}
+
+func wake_tick() {
+    ev := alloc(128)
+    poke_u32(ev, 0, 32768)
+    for {
+        sleep(1000)
+        SDL_PushEvent(ev)
+    }
+}

@@ -1,0 +1,83 @@
+// parse.src — pure parsing of machin-365 CLI output. No UI, no processes,
+// so test/parse_test.src can cover it with `machin test`.
+
+type App struct {
+    id string
+    name string
+    state string    // "available" or "installed <version>"
+    desc string
+}
+
+// `catalog` prints id \t name \t kind \t state \t desc, one app per line.
+// Only desktop apps are listed: the launcher has no way to open other kinds.
+func parse_catalog(out) (apps) {
+    apps = []App{}
+    lines := split(out, "\n")
+    i := 0
+    while i < len(lines) {
+        f := split(lines[i], "\t")
+        if len(f) >= 5 && f[2] == "desktop" {
+            apps = append(apps, App{id: f[0], name: f[1], state: f[3], desc: f[4]})
+        }
+        i = i + 1
+    }
+}
+
+func is_installed(state) { return has_prefix(state, "installed") }
+
+// value of a "key:   value" line; "" when the key is absent
+func field(out, key) (v) {
+    v = ""
+    lines := split(out, "\n")
+    i := 0
+    while i < len(lines) {
+        if has_prefix(lines[i], key + ":") {
+            v = trim(substr(lines[i], len(key) + 1, len(lines[i])))
+            return
+        }
+        i = i + 1
+    }
+}
+
+// `service status` -> "running", "stopped", "missing" (no bkn installed),
+// "foreign" (another suite home owns the port) or "unknown"
+func parse_backend(out) {
+    if has_prefix(out, "bkn: running") { return "running" }
+    if has_prefix(out, "bkn: not running") {
+        if index(out, "no bkn installed") >= 0 { return "missing" }
+        return "stopped"
+    }
+    if has_prefix(out, "bkn: port") { return "foreign" }
+    return "unknown"
+}
+
+// `auth status` -> one line describing the account
+func parse_account(out) {
+    if has_prefix(out, "not configured") { return "Not signed in" }
+    server := field(out, "server")
+    if server == "" { return "Account status unknown" }
+    if field(out, "token") != "present" { return "Signed out of " + server }
+    who := field(out, "email")
+    if who == "" { who = "Signed in" }
+    return who + " on " + server
+}
+
+// the last non-empty line of a command's output, hints skipped: what to
+// show when an action fails
+func last_error(out) (msg) {
+    msg = ""
+    lines := split(out, "\n")
+    i := 0
+    while i < len(lines) {
+        l := trim(lines[i])
+        if has_prefix(l, "machin-365:") { msg = trim(substr(l, 11, len(l))) }
+        i = i + 1
+    }
+    if msg != "" { return }
+    i = 0
+    while i < len(lines) {
+        l := trim(lines[i])
+        if l != "" && !has_prefix(l, "[telemetry]") { msg = l }
+        i = i + 1
+    }
+}
