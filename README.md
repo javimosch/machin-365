@@ -16,6 +16,9 @@ open source.
   type, command used and whether it failed, never your tasks or messages. Turn
   them off with `machin-365 telemetry --off`.
 
+Where this is going: [vision](docs/VISION.md) ·
+[north star](docs/NORTH-STAR.md) · [roadmap](docs/ROADMAP.md).
+
 The rest of this page is for people installing from a terminal or building the
 suite.
 
@@ -279,12 +282,7 @@ overrides it — that is also the seam a server-hosted catalog will use.
 
 ## Roadmap
 
-- **Now**: CLI install/run/auth, local bkn lifecycle (`service *`),
-  LWW replication with delete tombstones + `sync --watch`, desktop apps
-  (tasks on local bkn, chat over ws://)
-- **Next**: sync daemon/autostart, chat message persistence, tenant
-  provisioning + quotas on the demo server, server-hosted catalog
-- **Later**: web/PWA app flavors, desktop launcher shell
+See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
