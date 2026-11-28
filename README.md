@@ -113,7 +113,9 @@ build/machin-launcher      # uses ~/.local/bin/machin-365, else PATH;
                            # override with MACHIN_365_BIN
 ```
 
-An app shows as **open** only when this launcher window opened it. The
+Each app runs once per suite home: a second `run` (from the terminal, the app
+menu or the launcher) reports that it is already running. Only one launcher
+window can be open. The
 launcher's status checks run with telemetry off; what you click keeps your
 telemetry setting.
 

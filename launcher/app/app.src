@@ -18,6 +18,7 @@ func apply(ev) {
         set_str("backend", ev.backend)
         set_str("account", ev.account)
         set_int("sync", ev.sync)
+        set_str("running", ev.running)
         return
     }
     set_str("busy:" + ev.id, "")
@@ -79,7 +80,7 @@ func app_row(a) {
             end()
             if busy == "install" {
                 badge("installing…", C_ACCENT)
-            } else if busy == "open" {
+            } else if busy == "open" || index(state_str("running", ""), "," + a.id + ",") >= 0 {
                 badge("open", C_ACCENT)
             } else if is_installed(a.state) {
                 if button("Open") {
@@ -167,6 +168,7 @@ func status_panel() {
 }
 
 func view() {
+    ensure_single()
     drain()
     refresh_if_due()
     apps := parse_catalog(state_str("apps", ""))

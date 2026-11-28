@@ -1,0 +1,28 @@
+// single.src — one launcher per user: a second one exits at once. The lock is
+// held through an open descriptor, so the kernel frees it however we exit.
+
+extern "c" {
+    header "sys/file.h"
+    header "fcntl.h"
+    fn open(string, i32, i32) i32
+    fn flock(i32, i32) i32
+}
+
+func lock_path() {
+    d := env("XDG_RUNTIME_DIR")
+    if d == "" { d = env("HOME") }
+    return d + "/machin-365-launcher.lock"
+}
+
+func ensure_single() {
+    if state_int("single_checked", 0) == 1 { return }
+    set_int("single_checked", 1)
+    // O_WRONLY|O_CREAT|O_CLOEXEC: close-on-exec, or the apps and the backend
+    // started from here would keep the lock after the launcher closes
+    fd := open(lock_path(), 524353, 384)      // 0600
+    if fd < 0 { return }
+    if flock(fd, 6) != 0 {             // LOCK_EX | LOCK_NB
+        eprintln("machin-365-launcher: already running")
+        exit(1)
+    }
+}

@@ -14,6 +14,7 @@ type Ev struct {
     backend string
     account string
     sync int        // status: 1 when a sync process holds the suite lock
+    running string  // status: ",id,id," of the apps that are open
 }
 
 var g_ch = make(chan Ev)    // unbounded: a worker never blocks on the UI
@@ -50,6 +51,23 @@ func sync_running(home) {
     return 0
 }
 
+// ids of the installed apps whose lock is held, however they were opened, as
+// ",id,id,". The lock is machin-365 run's (<home>/run/<id>.lock).
+func running_apps(home, apps) (ids) {
+    ids = ","
+    if home == "" { return }
+    i := 0
+    while i < len(apps) {
+        lock := home + "/run/" + apps[i].id + ".lock"
+        if file_size(lock) >= 0 {
+            if system("flock -n -E 199 " + sh_quote(lock) + " true 2>/dev/null") == 199 {
+                ids = ids + apps[i].id + ","
+            }
+        }
+        i = i + 1
+    }
+}
+
 func status_worker() {
     cc, apps := poll("catalog")
     bc, backend := poll("service status")
@@ -60,15 +78,17 @@ func status_worker() {
         err = last_error(apps)
         apps = ""
     }
+    home := field(config, "home")
     g_ch <- Ev{kind: "status", id: "", code: cc, text: err, apps: apps,
         backend: parse_backend(backend), account: parse_account(account),
-        sync: sync_running(field(config, "home"))}
+        sync: sync_running(home),
+        running: running_apps(home, parse_catalog(apps))}
     wake()
 }
 
 func report(kind, id, code, text) {
     g_ch <- Ev{kind: kind, id: id, code: code, text: text, apps: "",
-        backend: "", account: "", sync: 0}
+        backend: "", account: "", sync: 0, running: ""}
     wake()
 }
 

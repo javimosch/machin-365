@@ -418,6 +418,26 @@ func shell_quote(s) {
     return "'" + replace(s, "'", "'\\''") + "'"
 }
 
+// One copy of an app per suite home. flock(1) holds app_lock until the app
+// exits: killing `run` does not free it (flock is a separate process), and -o
+// keeps the descriptor out of the app, so nothing the app starts can keep the
+// lock after it is gone. The kernel drops it on any exit, so it cannot go
+// stale. `launcher/` reads the same path to show which apps are open.
+func app_lock(id) { return suite_home() + "/run/" + id + ".lock" }
+
+// exit code flock reports when the lock is taken — unlikely as an app's own
+var run_busy_code = 199
+
+func has_flock() { return system("command -v flock >/dev/null 2>&1") == 0 }
+
+// guard_single prefixes cmd with the app lock. Hosts without flock(1) run
+// unguarded rather than not at all.
+func guard_single(id, cmd) {
+    if !has_flock() { return cmd }
+    mkdir(suite_home() + "/run")
+    return "flock -n -o -E " + str(run_busy_code) + " " + shell_quote(app_lock(id)) + " " + cmd
+}
+
 func cmd_run(a) (code) {
     code = 0
     // Only argv[2] is ours — everything after <app-id> passes through to
@@ -460,7 +480,12 @@ func cmd_run(a) (code) {
         cmd = cmd + " " + shell_quote(a[j])
         j = j + 1
     }
-    return system(cmd)
+    code = system(guard_single(id, cmd))
+    if code == run_busy_code {
+        eprintln("machin-365: '" + id + "' is already running")
+        return 1
+    }
+    return code
 }
 
 // catalog --refresh pulls ${server}/catalog.json into the suite-home
