@@ -90,6 +90,12 @@ var sync_rpost_ids = []string{}
 // v2 payload (manifests.src man_encode_mt).
 var sync_rpost_mts = make(map[string]int)
 
+// sync_post_mts is the local-side mirror of sync_rpost_mts: each
+// sync_post_ids entry mapped to the _mtime the record will hold locally
+// after this pass — the local manifest's v2 payload, consumed by
+// tomb_missing_ids (#183).
+var sync_post_mts = make(map[string]int)
+
 // merge one collection both ways. tm maps "ref|id" -> tombstone _mtime;
 // records older than their tombstone are DELETE'd on their side and then
 // treated as absent, so they cannot resurrect. An empty tm disables
@@ -135,6 +141,10 @@ func sync_one_ref(ref, tm, man, rman) {
         tm = tomb_remote_vanished_sync(ref, lr, rr, tm, man, rman)
     }
     post := []string{}
+    // post_mt carries each post id's local-side _mtime for the manifest's
+    // v2 lines — provisional values from the pre-delete survivors,
+    // refreshed post-heal inside the merge and on remote→local pulls.
+    post_mt := make(map[string]int)
 
     // The merge itself needs the same completeness gate delete detection
     // got above (#152): a record missing from a partial fetch is unseen,
@@ -163,6 +173,7 @@ func sync_one_ref(ref, tm, man, rman) {
             }
         } else if id != "" {
             post = append(post, id)
+            post_mt[id] = rec_mtime_bounded(r)
         }
         j = j + 1
     }
@@ -215,6 +226,10 @@ func sync_one_ref(ref, tm, man, rman) {
             rrec := find_rec(rr, id)
             rdead := rrec != "" && tomb_wins(tm, ref, id, rec_mtime_bounded(rrec))
             if !ldead {
+                // post-heal mtime — heal_local_docs may have just stamped
+                // this record, and a remote-wins pull below overwrites it
+                // with the pulled doc's stamp instead.
+                if id != "" { post_mt[id] = lm }
                 if rrec == "" || rdead {
                     // local-only (or remote copy dead) → push
                     if sync_write_rec(ref, lrec, true) {
@@ -237,7 +252,10 @@ func sync_one_ref(ref, tm, man, rman) {
                         // remote→local pull — skipped once the ref's remote
                         // side denied writes this pass (sync_deny_ref, #107)
                         if !sync_ref_denied(ref) &&
-                            sync_write_rec(ref, rrec, false) { pulled = pulled + 1 }
+                            sync_write_rec(ref, rrec, false) {
+                            pulled = pulled + 1
+                            if id != "" { post_mt[id] = push_mtime(rrec, ref) }
+                        }
                     } else {
                         same = same + 1
                     }
@@ -259,7 +277,10 @@ func sync_one_ref(ref, tm, man, rman) {
                     if !sync_ref_denied(ref) &&
                         sync_write_rec(ref, rrec, false) {
                         pulled = pulled + 1
-                        if id != "" { post = append(post, id) }
+                        if id != "" {
+                            post = append(post, id)
+                            post_mt[id] = push_mtime(rrec, ref)
+                        }
                     }
                 }
             }
@@ -267,6 +288,7 @@ func sync_one_ref(ref, tm, man, rman) {
         }
     }
     sync_post_ids = post
+    sync_post_mts = post_mt
     // post/rpost describe each side's post-pass id sets — the pre-delete
     // survivors plus whatever the merge added — so they stay accurate
     // even when the merge was skipped. The LOCAL baseline can advance on
@@ -332,8 +354,8 @@ func sync_pass_once(refs) {
     while i < len(refs) {
         ref := refs[i]
         if ref != sync_tomb_coll { sync_one_ref(ref, tm, man, rman) }
-        manifest_note(ref, man, man_new, sync_post_ok, sync_post_ids)
-        manifest_note_mt(ref, rman, rman_new, sync_rpost_ok, sync_rpost_ids, sync_rpost_mts)
+        manifest_note(ref, man, man_new, sync_post_ok, sync_post_ids, sync_post_mts)
+        manifest_note(ref, rman, rman_new, sync_rpost_ok, sync_rpost_ids, sync_rpost_mts)
         surv_note(ref, "local", sync_post_ids)
         surv_note(ref, "remote", sync_rpost_ids)
         i = i + 1

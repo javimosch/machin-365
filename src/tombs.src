@@ -124,16 +124,25 @@ func canon_tombs(base, tok, side) {
     }
 }
 
-// Ids that were in ref's last-seen local set but are absent from the
-// current local fetch (lr) AND would survive the current tombstones on
-// the remote copy (rr): a tombstone only counts when it is newer than the
-// record's _mtime, so an existing-but-older marker (edit-after-delete)
-// still needs a fresh one. No baseline for ref (first sync, new
-// collection, reset manifest) returns empty — an empty baseline must
-// never tombstone anything. tmts carries each id's remote-copy mtime
-// (bounded) so the marker can be stamped just past it — a delete must
-// always beat the version it deletes, even when that version carries a
-// future-dated _mtime (#129).
+// Ids that were in ref's last-seen LOCAL set but are absent from the
+// current local fetch (lr). The local manifest is v2 — it records the
+// _mtime of the copy last seen locally — so "explained" is a comparison,
+// not just "a marker exists": a live tombstone accounts for the absence
+// only when that copy was OLDER than the marker, i.e. the copy the
+// marker's propagation removed (tomb_wins needs marker > record). A
+// baseline mtime >= the marker means the local held a NEWER record an
+// older tombstone could not have deleted — an edit-after-delete that
+// survived, say — so the absence is unexplained (a raw store-API
+// DELETE) and gets a fresh marker; without this check a stale tombstone
+// excuses the newer local delete AND the re-stamped marker it would
+// write destroys the remote edit-after-delete survivor the merge was
+// built to save (#183). A v1/unknown baseline mtime (0) cannot prove
+// newer and keeps the tombstone-covered excuse. No baseline for ref
+// (first sync, new collection, reset manifest) returns empty — an empty
+// baseline must never tombstone anything. tmts carries each id's
+// remote-copy mtime (bounded) so the marker can be stamped just past it
+// — a delete must always beat the version it deletes, even when that
+// version carries a future-dated _mtime (#129).
 func tomb_missing_ids(ref, lr, rr, tm, man) (ids, tmts) {
     ids = []string{}
     tmts = make(map[string]int)
@@ -146,15 +155,16 @@ func tomb_missing_ids(ref, lr, rr, tm, man) (ids, tmts) {
         if id != "" { cur[id] = 1 }
         i = i + 1
     }
-    old := man_decode(blob)
+    old, mts := man_decode_mt(blob)
     i = 0
     while i < len(old) {
         id := old[i]
         if cur[id] == 0 {
-            rmt := 0
-            rrec := find_rec(rr, id)
-            if rrec != "" { rmt = rec_mtime_bounded(rrec) }
-            if tm[ref + "|" + id] <= rmt {
+            tmt := tm[ref + "|" + id]
+            if tmt == 0 || mts[id] >= tmt {
+                rmt := 0
+                rrec := find_rec(rr, id)
+                if rrec != "" { rmt = rec_mtime_bounded(rrec) }
                 ids = append(ids, id)
                 tmts[id] = rmt
             }
@@ -204,9 +214,9 @@ func tomb_vanished_sync(ref, lr, rr, tm, man, rman) (ntm) {
     sync_one_ref(sync_tomb_coll, empty, man, rman)
     ntm = load_tombs()
     perr("machin-365: sync: " + str(w) + " record(s) in " + ref +
-        " vanished locally without a tombstone — wrote delete markers" +
-        " so the deletes propagate (apps should POST sync/tombstones" +
-        " before DELETE)")
+        " vanished locally without a covering tombstone — wrote delete" +
+        " markers so the deletes propagate (apps should POST" +
+        " sync/tombstones before DELETE)")
     return ntm
 }
 
@@ -281,8 +291,9 @@ func tomb_remote_vanished_sync(ref, lr, rr, tm, man, rman) (ntm) {
     sync_one_ref(sync_tomb_coll, empty, man, rman)
     ntm = load_tombs()
     perr("machin-365: sync: " + str(w) + " record(s) in " + ref +
-        " vanished on the remote without a tombstone — wrote delete" +
-        " markers so the deletes propagate instead of being pushed back")
+        " vanished on the remote without a covering tombstone — wrote" +
+        " delete markers so the deletes propagate instead of being" +
+        " pushed back")
     return ntm
 }
 
