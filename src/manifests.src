@@ -30,12 +30,18 @@
 // remote_missing_ids.
 //
 // File format (one section per synced collection):
-//   machin-365 sync-manifest v1|v2
+//   machin-365 sync-manifest v1|v2|v3
 //   account <key>
 //   ref "<json-escaped ref>"
 //   "<json-escaped id>"             legacy v1 line — mtime unknown (0)
 //   ["<json-escaped id>",<mtime>]   v2 line — the record's _mtime on that
 //                                   side when last seen post-merge
+//   ["<json-escaped id>",<mtime>,   v3 line — remote manifest only: v2
+//    "<content-fingerprint>"]       plus the synced content fingerprint
+//                                   (fp.src) the equal-_mtime tie-break
+//                                   compares against (#37). Lines stay
+//                                   decodable by v2 readers — they read
+//                                   [0]/[1].
 //   ...
 // The in-memory map is ref -> blob, where a blob is the section's id
 // lines verbatim, so load/save round-trip without re-encoding. v2 mtimes
@@ -44,7 +50,9 @@
 // copy its propagation removed) from an unexplained one (copy NEWER
 // than the marker, which tomb_wins would not have deleted). v1 lines
 // decode with mtime 0 = unknown, keeping the pre-v2 tombstone-covered
-// excuse.
+// excuse. v3 lines (remote manifest only) add the synced content
+// fingerprint the equal-_mtime tie-break compares against (#37); v2
+// readers still decode them through elements [0]/[1].
 //
 // Baselines are per identity: sync-manifest.<key>.txt and
 // sync-remote-manifest.<key>.txt, one file per manifest key, so an
@@ -86,19 +94,55 @@ func man_encode(ids) (blob) {
     return blob
 }
 
-// v2 encode for both manifests: each line is ["<id>",<mtime>] — the
+// v2/v3 encode for both manifests: each line is ["<id>",<mtime>] or,
+// when a content fingerprint is known, ["<id>",<mtime>,"<fp>"] — the
 // record's _mtime on that side when last seen post-merge (0 when
-// unknown). remote_missing_ids and tomb_missing_ids consume the mtimes
-// to tell a tombstone-covered absence from an unexplained one (#97,
-// #183).
-func man_encode_mt(ids, mts) (blob) {
+// unknown) plus, for the remote baseline, the synced content
+// fingerprint fp.src's tie-break needs as its ancestor (#37). The
+// local manifest passes an empty fps and stays v2; the remote one
+// passes the pass's fingerprints and writes v3 lines when known.
+// remote_missing_ids, tomb_missing_ids and the tie-break consume the
+// fields (#97, #183, #37).
+func man_encode_mt(ids, mts, fps) (blob) {
     blob = ""
     i := 0
     while i < len(ids) {
-        blob = blob + "[" + json(ids[i]) + "," + str(mts[ids[i]]) + "]\n"
+        fp := fps[ids[i]]
+        if fp == "" {
+            blob = blob + "[" + json(ids[i]) + "," + str(mts[ids[i]]) + "]\n"
+        } else {
+            blob = blob + "[" + json(ids[i]) + "," + str(mts[ids[i]]) +
+                "," + json(fp) + "]\n"
+        }
         i = i + 1
     }
     return blob
+}
+
+// id -> content fingerprint out of a remote-manifest blob. v1 lines and
+// v2 lines (no third element) yield no entry — the tie-break treats a
+// missing ancestor as "unknown" and falls back to the deterministic
+// fingerprint winner.
+func man_fps(blob) (fps) {
+    fps = make(map[string]string)
+    rest := blob
+    while rest != "" {
+        e := index(rest, "\n")
+        line := rest
+        if e >= 0 {
+            line = substr(rest, 0, e)
+            rest = substr(rest, e + 1, len(rest))
+        } else {
+            rest = ""
+        }
+        if !has_prefix(line, "[") { continue }
+        iv, ie := json_get(line, "[0]")
+        fv, fe := json_get(line, "[2]")
+        if ie == "" && fe == "" {
+            fps[parse(iv, "")] = parse(fv, "")
+        }
+    }
+    return
 }
 
 // v2-aware decode returning the id list plus id -> last-seen mtime.
@@ -205,7 +249,7 @@ func save_manifest(man, acct, refs) {
 func save_remote_manifest(man, acct, refs) {
     manifest_write(remote_manifest_stem() + acct + ".txt",
         suite_home() + "/.sync-remote-manifest." + acct + ".tmp",
-        man, acct, refs, "v2")
+        man, acct, refs, "v3")
 }
 
 // Load the baseline for one identity. Baselines live in per-key files
@@ -302,11 +346,42 @@ func remote_manifest_begin() (man, ckey) {
 // *_missing_ids checks can compare a covering tombstone against the
 // mtime of the copy it claims to have removed. mts is empty/ignored
 // when the side's fetch was incomplete (ok false keeps the old blob,
-// mtimes included).
+// mtimes included). The local baseline passes no fingerprints, so its
+// lines stay v2 — only the remote baseline carries them (v3).
 func manifest_note(ref, man, man_new, ok, ids, mts) {
     if ref == sync_tomb_coll { return }
     if ok {
-        man_new[ref] = man_encode_mt(ids, mts)
+        man_new[ref] = man_encode_mt(ids, mts, make(map[string]string))
+    } else if man[ref] != "" {
+        man_new[ref] = man[ref]
+    }
+}
+
+// Remote-side variant of manifest_note: the remote baseline is written
+// in v3 form — each line carries the remote record's last-seen _mtime
+// plus, when known, the synced content fingerprint — so
+// remote_missing_ids can compare a covering tombstone against the
+// mtime of the copy it claims to have removed and the equal-_mtime
+// tie-break (fp.src) has its ancestor (#37). mts/fps are empty/ignored
+// when the remote fetch was incomplete (ok false keeps the old blob,
+// mtimes and fingerprints included). An id this pass could not
+// fingerprint carries its previous fingerprint forward — the remote
+// doc's content only changes through the merge, which fingerprints
+// every write it makes.
+func manifest_note_mt(ref, man, man_new, ok, ids, mts, fps) {
+    if ref == sync_tomb_coll { return }
+    if ok {
+        old := man_fps(man[ref])
+        nf := make(map[string]string)
+        i := 0
+        while i < len(ids) {
+            id := ids[i]
+            fp := fps[id]
+            if fp == "" { fp = old[id] }
+            if fp != "" { nf[id] = fp }
+            i = i + 1
+        }
+        man_new[ref] = man_encode_mt(ids, mts, nf)
     } else if man[ref] != "" {
         man_new[ref] = man[ref]
     }

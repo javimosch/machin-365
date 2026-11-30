@@ -162,6 +162,20 @@ second invocation (including a second `--watch`) fails fast with `sync
 already running (pid N)`; the `.sync.lock` dir in the suite home is
 reclaimed automatically when its holder dies.
 
+When two sides hold the same `_mtime` but different content — the
+signature of a write path that never refreshed the stamp, like a raw
+`PATCH` against the bkn API — sync does not call it `same`. It compares
+a content fingerprint (the doc minus `_mtime`, its id, and tenancy
+stamps) against the fingerprint recorded for that record at the end of
+the last pass: whichever side still matches the last-synced content is
+untouched, so the side that actually changed wins and the edit
+propagates. If BOTH sides changed, the higher fingerprint wins —
+deterministic, so every client resolves the tie identically — and the
+pass prints a warning naming the count, since one edit had to be
+discarded. Fingerprints live in the remote sync manifest (format v3);
+baselines written before v3 have none and fall back to the
+fingerprint-winner rule until the next pass re-stamps them.
+
 Which collections sync is sticky configuration: `--collections a/b,c/d` is
 remembered in `config.json` (`sync_collections`) on first use, and
 `config set sync_collections a/b,c/d` sets it explicitly — either way bare
