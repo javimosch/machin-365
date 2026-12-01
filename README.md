@@ -186,7 +186,8 @@ delete) wins and the record survives. Legacy tombstones written with a
 bare target `.id` are still honoured and are rewritten to the compound id
 on each sync pass. Apps that skip the tombstone will see deletes
 resurrect — tombstone first, then delete. As a safety net, sync keeps
-manifests of last-seen ids on both sides per account+endpoint identity
+manifests of last-seen ids and `_mtime`s on both sides per
+account+endpoint identity
 (`sync-manifest.<key>.txt` / `sync-remote-manifest.<key>.txt`, so an
 account/org switch parks the old baseline instead of discarding it) and
 writes the missing tombstone markers itself when a synced record
