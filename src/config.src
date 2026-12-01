@@ -62,6 +62,23 @@ func refs_to_csv(refs) {
     return join_strs(uniq, ",")
 }
 
+// coll_replace_note is the #186 guard for the sticky sync set: an
+// explicit --collections list REPLACES the whole stored
+// sync_collections value, so when the stored set differs the write must
+// name what it dropped — a one-off `sync --collections a/b` used to
+// shrink the configured set with no indication. Returns "" when there
+// is no stored set or the new list is the same set in any order:
+// nothing was lost, so nothing needs saying.
+func coll_replace_note(prev, joined) (s) {
+    s = ""
+    if prev == "" { return }
+    if same_ref_set(parse_coll_list(prev), parse_coll_list(joined)) { return }
+    return "machin-365: sync_collections was " + prev +
+        " — now " + joined +
+        " (--collections replaces the whole set;" +
+        " to add a collection, keep the others in the list)"
+}
+
 // --collections is sticky configuration: an explicit flag becomes the
 // persisted sync_collections set so bare `sync` and `sync --watch` keep
 // working (discover_refs reads config.sync_collections next). Runs once
@@ -72,11 +89,14 @@ func persist_coll_arg(refs) {
     joined := refs_to_csv(refs)
     c := load_config()
     if c.sync_collections == joined { return }
+    prev := c.sync_collections
     c.sync_collections = joined
     if save_config(c) != 0 {
         eprintln("machin-365: could not save sync_collections to " + config_path())
         return
     }
+    note := coll_replace_note(prev, joined)
+    if note != "" { eprintln(note) }
     eprintln("machin-365: sync_collections saved to config.json: " + joined)
 }
 

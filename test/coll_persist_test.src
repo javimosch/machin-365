@@ -1,0 +1,52 @@
+// coll_persist_test.src — regression test for issue #186: `sync
+// --collections` persists the sticky sync_collections set, and when the
+// new list replaces a DIFFERENT stored set the write must say what was
+// replaced (coll_replace_note) — a one-off flag used to drop every
+// configured collection with no indication. Same set in another order,
+// or no stored set at all, must stay quiet: nothing was lost.
+//
+// Run via test/run.sh. No servers needed: persist_coll_arg only touches
+// config.json under MACHIN_365_HOME (a throwaway dir set by run.sh); the
+// eprintln diagnostics it emits are visible in the run output.
+
+func main() {
+    // --- coll_replace_note: when the replacement must be announced ------
+    assert_eq_str(coll_replace_note("", "m365/notes"), "",
+        "no stored set -> no note")
+    assert_eq_str(coll_replace_note("m365/tasks,m365/notes",
+        "m365/notes,m365/tasks"), "",
+        "same set in another order -> no note")
+    assert_eq_str(coll_replace_note("m365/tasks", "m365/tasks"), "",
+        "identical set -> no note")
+
+    note := coll_replace_note("m365/tasks,sync/tombstones", "m365/notes")
+    assert(contains(note, "was m365/tasks,sync/tombstones"),
+        "note names the replaced set")
+    assert(contains(note, "now m365/notes"),
+        "note names the new set")
+    assert(contains(note, "replaces the whole set"),
+        "note says the flag replaces the whole set")
+
+    // a superset still announces: the stored value changes either way
+    assert(contains(coll_replace_note("m365/tasks", "m365/tasks,m365/notes"),
+        "was m365/tasks"), "grown set still announces the old value")
+
+    // --- persist_coll_arg: the write itself -----------------------------
+    c := load_config()
+    c.sync_collections = "m365/tasks,sync/tombstones"
+    assert(save_config(c) == 0, "seed config.json")
+
+    persist_coll_arg([]string{"m365/notes"})
+    assert_eq_str(load_config().sync_collections, "m365/notes",
+        "explicit list replaces the stored set")
+
+    persist_coll_arg([]string{"m365/notes", "m365/notes", "m365/tasks"})
+    assert_eq_str(load_config().sync_collections, "m365/notes,m365/tasks",
+        "duplicate flag entries dedupe on persist")
+
+    persist_coll_arg([]string{"m365/tasks", "m365/notes"})
+    assert_eq_str(load_config().sync_collections, "m365/tasks,m365/notes",
+        "same members in flag order persist verbatim")
+
+    test_summary()
+}
