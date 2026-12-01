@@ -165,7 +165,11 @@ reclaimed automatically when its holder dies.
 Which collections sync is sticky configuration: `--collections a/b,c/d` is
 remembered in `config.json` (`sync_collections`) on first use, and
 `config set sync_collections a/b,c/d` sets it explicitly — either way bare
-`sync` / `sync --watch` keep working without retyping the list. Refs must be
+`sync` / `sync --watch` keep working without retyping the list. The flag
+replaces the whole stored set: when the new list differs, sync prints the
+set it replaced (`sync_collections was … — now …`), so a one-off
+`--collections` cannot silently drop configured collections — to add one,
+keep the others in the list. Refs must be
 `ns/coll` with `[a-z0-9_-]` segments — a malformed entry is rejected with
 exit 2 and never persisted, and the list is only saved after a pass
 completes without call failures.
