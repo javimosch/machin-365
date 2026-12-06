@@ -103,6 +103,44 @@ func parse_member_rows(body, key) (ms) {
     return
 }
 
+// member_org_slugs flattens memberships to their org slugs.
+func member_org_slugs(ms) (slugs) {
+    slugs = []string{}
+    i := 0
+    while i < len(ms) {
+        if ms[i].org_slug != "" { slugs = append(slugs, ms[i].org_slug) }
+        i = i + 1
+    }
+    return
+}
+
+// switch_org_hint renders the way into one of slugs: the concrete
+// command when the choice is unambiguous, a placeholder otherwise.
+func switch_org_hint(slugs) (s) {
+    s = "run: auth switch-org <slug>"
+    if len(slugs) == 1 { s = "run: auth switch-org " + slugs[0] }
+    return
+}
+
+// auth_login_org_note points a fresh `auth login` at memberships the
+// scoped org does not cover (#190): auto-select can silently land the
+// session on the prev org while the account also belongs to a shared
+// org an admin just added. Prints only for an auto-picked org (picked
+// != "") when other memberships exist; myorgs is the probe's list.
+func auth_login_org_note(org, myorgs, picked) {
+    if picked == "" || org == "" { return }
+    others := []string{}
+    i := 0
+    while i < len(myorgs) {
+        if myorgs[i] != org { others = append(others, myorgs[i]) }
+        i = i + 1
+    }
+    if len(others) > 0 {
+        println("note: also member of " + join_strs(others, ", ") +
+            " — " + switch_org_hint(others))
+    }
+}
+
 // GET /v1/auth/me → the signed-in account's memberships. msg "" on
 // success; the caller prints msg and returns 1 otherwise.
 func auth_my_memberships() (ms, msg) {
@@ -148,9 +186,18 @@ func cmd_auth_memberships(a) (code) {
         println("no org memberships — org-scoped collections will refuse this token")
         return code
     }
+    // Mark the session's org and point every other membership at the
+    // one command that enters it (#190).
+    active := load_config().org
     i := 0
     while i < len(ms) {
-        println(ms[i].org_slug + "  " + ms[i].role)
+        line := ms[i].org_slug + "  " + ms[i].role
+        if active != "" && ms[i].org_slug == active {
+            line = line + "  (active)"
+        } else {
+            line = line + "  — run: auth switch-org " + ms[i].org_slug
+        }
+        println(line)
         i = i + 1
     }
     return code
@@ -406,19 +453,36 @@ func auth_status_probe(c) {
     if st == 200 {
         println("session: verified")
         // The token's org claim can also die without /me refusing —
-        // e.g. config.org and the claim diverged. Cheap check while the
-        // membership list is already in hand.
-        if c.org != "" {
-            ms := parse_member_rows(body, "memberships")
-            found := false
-            i := 0
-            while i < len(ms) {
-                if ms[i].org_slug == c.org { found = true }
-                i = i + 1
+        // e.g. config.org and the claim diverged. The membership list
+        // is already in hand: point the session at orgs it is not
+        // scoped to (#190) — an org-less or auto-picked session
+        // otherwise reads healthy while syncing the wrong workspace.
+        ms := parse_member_rows(body, "memberships")
+        if c.org == "" {
+            slugs := member_org_slugs(ms)
+            if len(slugs) > 0 {
+                println("         member of " + join_strs(slugs, ", ") +
+                    " — " + switch_org_hint(slugs))
             }
-            if !found {
-                println("         org " + c.org + " is not a membership — run: auth login")
-            }
+            return
+        }
+        found := false
+        others := []OrgMembership{}
+        i := 0
+        while i < len(ms) {
+            if ms[i].org_slug == c.org { found = true }
+            else { others = append(others, ms[i]) }
+            i = i + 1
+        }
+        if !found {
+            println("         org " + c.org + " is not a membership — run: auth login")
+        }
+        slugs := member_org_slugs(others)
+        if len(slugs) > 0 {
+            lead := "also member of "
+            if !found { lead = "member of " }
+            println("         " + lead + join_strs(slugs, ", ") +
+                " — " + switch_org_hint(slugs))
         }
         return
     }
