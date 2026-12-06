@@ -349,8 +349,10 @@ func cmd_auth_login(a) (code) {
     // re-login scoped when the choice is unambiguous — the org this config
     // already used, or the account's only org. Several orgs need --org.
     picked := ""
+    myorgs := []string{}
+    mok := false
     if org == "" {
-        myorgs, mok := auth_my_orgs(server, lr.tokens.access_token)
+        myorgs, mok = auth_my_orgs(server, lr.tokens.access_token)
         if mok {
             prev := load_config().org
             if prev != "" && has_ref(myorgs, prev) {
@@ -396,6 +398,7 @@ func cmd_auth_login(a) (code) {
         note := ""
         if picked != "" { note = " (auto-selected — --org overrides)" }
         println("org: " + org + note)
+        auth_login_org_note(org, myorgs, picked)
     }
     return code
 }

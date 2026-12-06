@@ -82,6 +82,12 @@ func cmd_member_add(a) (code) {
     rl := parse(rl_r, "")
     if rl == "" { rl = role }
     println("added " + em + " to " + org + " as " + rl)
+    // The invitee's session does not move on its own (#190): an
+    // already-signed-in member keeps their old org scope (or none)
+    // until they re-scope — say so while the admin still has the
+    // terminal open.
+    println(em + " signs in with --org " + org +
+        " or runs: auth switch-org " + org)
     return code
 }
 
