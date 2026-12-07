@@ -282,6 +282,25 @@ func install_bin(id, app, src) (code) {
     return code
 }
 
+// install_current reports whether a bare `install <id>` would only
+// rewrite what is already there: the registry records this app at the
+// catalog version and the installed binary is byte-identical to the
+// release asset. Release installs are exact copies of the asset, so the
+// sha256 compare is precise — a --bin dev build or an edited binary
+// differs and correctly falls through to a real reinstall. An asset
+// without a published checksum cannot be verified and also falls
+// through (#192).
+func install_current(id, app, asset) {
+    if asset.sha256 == "" { return false }
+    reg := load_registry()
+    t, inst := find_installed(reg, id)
+    if !inst || t.version != app.version { return false }
+    dst := t.bin
+    if dst == "" { dst = app_bin_dir(id) + "/" + app.bin }
+    if file_size(dst) <= 0 { return false }
+    return to_hex(sha256_bytes(read_file_bytes(dst))) == asset.sha256
+}
+
 func install_asset(id, app, asset) (code) {
     code = 0
     tmp := suite_home() + "/.dl-" + id
@@ -387,7 +406,16 @@ func cmd_install(a) (code) {
     j := 0
     while j < len(app.assets) {
         if app.assets[j].platform == want {
-            return install_asset(id, app, app.assets[j])
+            asset := app.assets[j]
+            // Same-version re-run on release-identical bytes is a no-op
+            // (#192): skip the download and the binary/.desktop/registry
+            // rewrite entirely. --bin stays unconditional above, and a
+            // dev build or missing binary falls through to a real install.
+            if install_current(id, app, asset) {
+                println("already installed " + app.name + " " + app.version)
+                return 0
+            }
+            return install_asset(id, app, asset)
         }
         j = j + 1
     }
