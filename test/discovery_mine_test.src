@@ -1,0 +1,154 @@
+// discovery_mine_test.src — regression test for issue #194: bare sync on
+// an empty local store must name the remote collections the caller can
+// actually read. /v1/collections scopes each collection's count to rows
+// the token's read access covers, so count>0 is the "probably yours"
+// signal: discover_refs keeps the conservative no-auto-sync rule (#107)
+// but records those refs in sync_remote_mine for the warning and the
+// empty-store --collections hint. Zero-count, missing-count and
+// foreign-looking refs stay counted-but-unnamed; sync/tombstones is
+// infrastructure and never "absent".
+//
+// Two in-process fake bkn servers answering only GET /v1/collections.
+// Run via test/run.sh.
+
+// fake_read accumulates one HTTP request: headers through CRLFCRLF, then
+// exactly Content-Length body bytes (same helper shape as
+// sync_denied_test.src — test files compose separately).
+func fake_read(fd) (req) {
+    buf := ""
+    while index(buf, "\r\n\r\n") < 0 {
+        c := read(fd)
+        if c == "" { return "" }
+        buf = buf + c
+    }
+    he := index(buf, "\r\n\r\n")
+    head := substr(buf, 0, he)
+    lh := to_lower(head)
+    cl := 0
+    p := index(lh, "content-length:")
+    if p >= 0 {
+        i := p + 15
+        while i < len(lh) && substr(lh, i, i + 1) == " " { i = i + 1 }
+        n := 0
+        while i < len(lh) {
+            ch := substr(lh, i, i + 1)
+            if ch < "0" || ch > "9" { break }
+            n = n * 10 + parse_int(ch)
+            i = i + 1
+        }
+        cl = n
+    }
+    body := substr(buf, he + 4, len(buf))
+    while len(body) < cl {
+        c := read(fd)
+        if c == "" { break }
+        body = body + c
+    }
+    return head + "\r\n\r\n" + body
+}
+
+// One accept loop per fake server; body is the canned /v1/collections
+// answer. Every other route 404s. ready <- 1 once listen() has bound.
+func fake_coll_srv(port, ready, body) {
+    srv := listen(port)
+    if srv <= 0 { return }
+    ready <- 1
+    while true {
+        c := accept(srv)
+        if c <= 0 { continue }
+        socket_timeout(c, 10000)
+        req := fake_read(c)
+        if req == "" { close(c)  continue }
+        le := index(req, "\r\n")
+        line := substr(req, 0, le)
+        sp1 := index(line, " ")
+        rest := substr(line, sp1 + 1, len(line))
+        sp2 := index(rest, " ")
+        path := substr(rest, 0, sp2)
+        q := index(path, "?")
+        if q >= 0 { path = substr(path, 0, q) }
+        out := "{\"ok\":false,\"error\":{\"message\":\"no such route\",\"type\":\"not_found\"}}"
+        status := "404 Not Found"
+        if path == "/v1/collections" {
+            status = "200 OK"
+            out = body
+        }
+        write(c, "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
+            str(len(out)) + "\r\nConnection: close\r\n\r\n" + out)
+        close(c)
+    }
+}
+
+func main() {
+    ready := make(chan int)
+    local_body := "{\"ok\":true,\"count\":2,\"collections\":[" +
+        "{\"ref\":\"m365/local\",\"count\":3}," +
+        "{\"ref\":\"sync/tombstones\",\"count\":0}]}"
+    // remote-only refs absent from the local set: m365/empty(0),
+    // m365/nocount(no count field), m365/notes(1), m365/tasks(2),
+    // other/tenant(0) -> extra 5; mine = notes + tasks only.
+    // m365/local is already local; sync/tombstones is infrastructure.
+    remote_body := "{\"ok\":true,\"count\":7,\"collections\":[" +
+        "{\"ref\":\"m365/empty\",\"count\":0}," +
+        "{\"ref\":\"m365/local\",\"count\":5}," +
+        "{\"ref\":\"m365/nocount\"}," +
+        "{\"ref\":\"m365/notes\",\"count\":1}," +
+        "{\"ref\":\"m365/tasks\",\"count\":2}," +
+        "{\"ref\":\"other/tenant\",\"count\":0}," +
+        "{\"ref\":\"sync/tombstones\",\"count\":9}]}"
+    go fake_coll_srv(18997, ready, local_body)
+    go fake_coll_srv(18998, ready, remote_body)
+    r1 := <-ready
+    r2 := <-ready
+    assert(r1 == 1 && r2 == 1, "both fake collection servers listening")
+
+    // run.sh shares one MACHIN_365_HOME across test files — an earlier
+    // test may have left sync_collections set, which would make
+    // discover_refs take the explicit path instead of auto-discovery.
+    c := load_config()
+    c.sync_collections = ""
+    assert(save_config(c) == 0, "clear sticky sync_collections")
+
+    sync_local = "http://127.0.0.1:18997"
+    sync_local_tok = "t"
+    sync_remote = "http://127.0.0.1:18998"
+    sync_remote_tok = "t"
+
+    refs, discovered := discover_refs("")
+    assert(discovered, "empty config -> auto-discovery")
+    assert(has_ref(refs, "m365/local"), "local collection discovered")
+    assert(has_ref(refs, "sync/tombstones"), "local tombstones discovered")
+    assert(!has_ref(refs, "m365/tasks"),
+        "remote-only ref stays out of the sync set (#107)")
+
+    // only the caller-visible (count>0) remote-only refs are named
+    assert_eq_int(len(sync_remote_mine), 2,
+        "only caller-visible remote refs named")
+    assert(has_ref(sync_remote_mine, "m365/tasks"), "m365/tasks named")
+    assert(has_ref(sync_remote_mine, "m365/notes"), "m365/notes named")
+    assert(!has_ref(sync_remote_mine, "m365/empty"),
+        "zero-count ref not named")
+    assert(!has_ref(sync_remote_mine, "m365/nocount"),
+        "missing-count ref not named")
+    assert(!has_ref(sync_remote_mine, "other/tenant"),
+        "foreign-looking ref not named")
+    assert(!has_ref(sync_remote_mine, "sync/tombstones"),
+        "tombstones never count as absent")
+
+    // a dead remote probe must not break local discovery nor name anything
+    sync_remote = "http://127.0.0.1:18999"
+    refs2, _ := discover_refs("")
+    assert(has_ref(refs2, "m365/local"),
+        "local discovery survives a dead remote probe")
+    assert_eq_int(len(sync_remote_mine), 0,
+        "dead remote probe names nothing")
+
+    // an explicit --collections never populates the remote-mine set
+    refs3, d3 := discover_refs("a/b")
+    assert(!d3, "explicit flag is not auto-discovery")
+    assert_eq_int(len(refs3), 1, "explicit flag parses to its list")
+    assert_eq_int(len(sync_remote_mine), 0,
+        "explicit path leaves remote-mine empty")
+
+    test_summary()
+}

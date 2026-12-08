@@ -487,8 +487,7 @@ func cmd_sync(a) (code) {
         // forever — that is a broken login, not an idle sync (#119).
         warn_orgless_session()
         println("nothing to sync — no collections found")
-        println("hint: machin-365 sync --collections ns/coll,ns/coll2  (remembered)")
-        println("      or: machin-365 config set sync_collections ns/coll,ns/coll2")
+        print_empty_sync_hint() // names caller-visible remote colls on an empty store (#194)
         if sync_orgless_block { return 1 }
         return code
     }

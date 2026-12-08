@@ -191,6 +191,11 @@ With no configured set, sync probes `GET /v1/collections` on the local bkn —
 collections that exist only on the remote are not auto-synced (on a
 shared server the remote list includes other tenants' collections), so
 add them explicitly via `--collections` or `config set sync_collections`.
+The remote probe's per-collection `count` is scoped to rows the caller's
+token can read, so sync names the absent remote collections that hold
+the caller's data (`m365/tasks(2), …`) and, when the local store
+discovered nothing at all (new device, post-`service reset`), prints a
+ready-to-run `--collections` hint naming them.
 
 **Deletes propagate via tombstones**: before deleting a synced doc, the app
 POSTs `{"ref":"ns/coll","id":"ns/coll|<id>","_mtime":T}` (`T` =
