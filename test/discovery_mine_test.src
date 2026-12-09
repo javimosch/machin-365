@@ -1,15 +1,24 @@
-// discovery_mine_test.src — regression test for issue #194: bare sync on
-// an empty local store must name the remote collections the caller can
-// actually read. /v1/collections scopes each collection's count to rows
-// the token's read access covers, so count>0 is the "probably yours"
-// signal: discover_refs keeps the conservative no-auto-sync rule (#107)
-// but records those refs in sync_remote_mine for the warning and the
-// empty-store --collections hint. Zero-count, missing-count and
-// foreign-looking refs stay counted-but-unnamed; sync/tombstones is
-// infrastructure and never "absent".
+// discovery_mine_test.src — regression test for issue #194, tightened
+// by #196: bare sync on an empty local store must name the remote
+// collections that are probably the caller's own. /v1/collections scopes
+// each collection's count to rows the token's READ access covers — and
+// a public-read collection counts for every tenant — so count>0 alone
+// cannot mean "yours" (#196). discover_refs therefore fetches one row
+// per count>0 candidate and requires it to carry the caller's tenancy
+// stamp (org == the token's org claim, or an owner-ish field == its sub
+// claim — the fp_stamp_paths signature): org-scoped rows verify,
+// unstamped and foreign-stamped rows drop out. discover_refs keeps the
+// conservative no-auto-sync rule (#107); sync_remote_mine feeds the
+// warning and the empty-store --collections hint.
 //
-// Two in-process fake bkn servers answering only GET /v1/collections.
-// Run via test/run.sh.
+// Two in-process fake bkn servers answering GET /v1/collections and
+// GET /v1/store/<ref>?limit=1. Run via test/run.sh.
+
+// unsigned JWT-shaped token: header.payload.sig with
+// payload {"org":"demo","sub":"U1"} — jwt_claim reads the payload
+// without verifying, exactly like production tokens (same shape as
+// scope_test.src's test_tok).
+var test_tok = "eyJhbGciOiJub25lIn0.eyJvcmciOiJkZW1vIiwic3ViIjoiVTEifQ.c2ln"
 
 // fake_read accumulates one HTTP request: headers through CRLFCRLF, then
 // exactly Content-Length body bytes (same helper shape as
@@ -48,8 +57,10 @@ func fake_read(fd) (req) {
 }
 
 // One accept loop per fake server; body is the canned /v1/collections
-// answer. Every other route 404s. ready <- 1 once listen() has bound.
-func fake_coll_srv(port, ready, body) {
+// answer and docs maps a ref to the single record GET
+// /v1/store/<ref>?limit=1 serves (absent refs answer an empty page).
+// Every other route 404s. ready <- 1 once listen() has bound.
+func fake_coll_srv(port, ready, body, docs) {
     srv := listen(port)
     if srv <= 0 { return }
     ready <- 1
@@ -72,6 +83,14 @@ func fake_coll_srv(port, ready, body) {
         if path == "/v1/collections" {
             status = "200 OK"
             out = body
+        } else if has_prefix(path, "/v1/store/") {
+            status = "200 OK"
+            doc := docs[substr(path, 10, len(path))]
+            if doc == "" {
+                out = "{\"ok\":true,\"records\":[]}"
+            } else {
+                out = "{\"ok\":true,\"records\":[" + doc + "]}"
+            }
         }
         write(c, "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
             str(len(out)) + "\r\nConnection: close\r\n\r\n" + out)
@@ -85,19 +104,31 @@ func main() {
         "{\"ref\":\"m365/local\",\"count\":3}," +
         "{\"ref\":\"sync/tombstones\",\"count\":0}]}"
     // remote-only refs absent from the local set: m365/empty(0),
-    // m365/nocount(no count field), m365/notes(1), m365/tasks(2),
-    // other/tenant(0) -> extra 5; mine = notes + tasks only.
+    // m365/nocount(no count field), m365/notes(1), m365/public(1),
+    // m365/tasks(2), m365/owned(1), other/tenant(0) -> extra 7.
     // m365/local is already local; sync/tombstones is infrastructure.
-    remote_body := "{\"ok\":true,\"count\":7,\"collections\":[" +
+    remote_body := "{\"ok\":true,\"count\":9,\"collections\":[" +
         "{\"ref\":\"m365/empty\",\"count\":0}," +
         "{\"ref\":\"m365/local\",\"count\":5}," +
         "{\"ref\":\"m365/nocount\"}," +
         "{\"ref\":\"m365/notes\",\"count\":1}," +
+        "{\"ref\":\"m365/public\",\"count\":1}," +
         "{\"ref\":\"m365/tasks\",\"count\":2}," +
+        "{\"ref\":\"m365/owned\",\"count\":1}," +
         "{\"ref\":\"other/tenant\",\"count\":0}," +
         "{\"ref\":\"sync/tombstones\",\"count\":9}]}"
-    go fake_coll_srv(18997, ready, local_body)
-    go fake_coll_srv(18998, ready, remote_body)
+    // The row each count>0 candidate serves on limit=1: tasks and owned
+    // carry the caller's claims (org "demo", owner_id "U1"), notes has
+    // no stamp at all and public carries a FOREIGN org — the two shapes
+    // a public-read collection produces for a stranger's token (#196).
+    remote_docs := make(map[string]string)
+    remote_docs["m365/tasks"] = "{\"id\":\"t1\",\"org\":\"demo\",\"title\":\"ship\"}"
+    remote_docs["m365/owned"] = "{\"id\":\"o1\",\"owner_id\":\"U1\",\"title\":\"mine\"}"
+    remote_docs["m365/notes"] = "{\"id\":\"n1\",\"body\":\"unstamped\"}"
+    remote_docs["m365/public"] = "{\"id\":\"p1\",\"org\":\"other\",\"body\":\"foreign\"}"
+    local_docs := make(map[string]string)
+    go fake_coll_srv(18997, ready, local_body, local_docs)
+    go fake_coll_srv(18998, ready, remote_body, remote_docs)
     r1 := <-ready
     r2 := <-ready
     assert(r1 == 1 && r2 == 1, "both fake collection servers listening")
@@ -112,7 +143,7 @@ func main() {
     sync_local = "http://127.0.0.1:18997"
     sync_local_tok = "t"
     sync_remote = "http://127.0.0.1:18998"
-    sync_remote_tok = "t"
+    sync_remote_tok = test_tok
 
     refs, discovered := discover_refs("")
     assert(discovered, "empty config -> auto-discovery")
@@ -121,11 +152,16 @@ func main() {
     assert(!has_ref(refs, "m365/tasks"),
         "remote-only ref stays out of the sync set (#107)")
 
-    // only the caller-visible (count>0) remote-only refs are named
+    // only remote-only refs whose row carries the caller's stamp are
+    // named — count>0 alone is readability, not ownership (#196)
     assert_eq_int(len(sync_remote_mine), 2,
-        "only caller-visible remote refs named")
-    assert(has_ref(sync_remote_mine, "m365/tasks"), "m365/tasks named")
-    assert(has_ref(sync_remote_mine, "m365/notes"), "m365/notes named")
+        "only stamp-verified remote refs named")
+    assert(has_ref(sync_remote_mine, "m365/tasks"), "org-stamped m365/tasks named")
+    assert(has_ref(sync_remote_mine, "m365/owned"), "owner-stamped m365/owned named")
+    assert(!has_ref(sync_remote_mine, "m365/notes"),
+        "unstamped public-read ref not named (#196)")
+    assert(!has_ref(sync_remote_mine, "m365/public"),
+        "foreign-stamped ref not named (#196)")
     assert(!has_ref(sync_remote_mine, "m365/empty"),
         "zero-count ref not named")
     assert(!has_ref(sync_remote_mine, "m365/nocount"),

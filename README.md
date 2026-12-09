@@ -192,10 +192,16 @@ collections that exist only on the remote are not auto-synced (on a
 shared server the remote list includes other tenants' collections), so
 add them explicitly via `--collections` or `config set sync_collections`.
 The remote probe's per-collection `count` is scoped to rows the caller's
-token can read, so sync names the absent remote collections that hold
-the caller's data (`m365/tasks(2), …`) and, when the local store
-discovered nothing at all (new device, post-`service reset`), prints a
-ready-to-run `--collections` hint naming them.
+token can read — but readability is not ownership (a public-read
+collection counts for every tenant), so sync also fetches one row per
+candidate and only names collections whose rows carry the caller's
+org/owner stamp (`m365/tasks(2), …`). When the local store discovered
+nothing at all (new device, post-`service reset`), it prints a
+ready-to-run `--collections` hint naming them. And if an explicitly
+named collection turns out read-only on the remote (public read,
+admin-only writes), pull-echo push-backs — a pulled doc re-stamped
+`_mtime` — are skipped instead of failing every pass; only writes that
+would actually change remote content still fail.
 
 **Deletes propagate via tombstones**: before deleting a synced doc, the app
 POSTs `{"ref":"ns/coll","id":"ns/coll|<id>","_mtime":T}` (`T` =

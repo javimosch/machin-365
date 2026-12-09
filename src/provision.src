@@ -14,6 +14,22 @@
 // enough (a fresh pass, e.g. after token refresh, may carry an org).
 var sync_provision_tried = []string{}
 
+// sync_readonly_refs lists EXPLICITLY named refs whose remote side
+// refused a content-noop write with the administered-privately 403 —
+// a collection the token can read but not write (public read,
+// admin-only writes, #196). Unlike sync_denied_refs, pulls continue:
+// read-only remote data must still replicate; only remote writes that
+// would change nothing (a pulled doc re-stamped _mtime) are skipped.
+// Writes carrying genuine local changes still go through and fail the
+// pass honestly. sync_push_peer carries the remote-side record the
+// in-flight write would touch (the twin a push overwrites, or the
+// source doc of a pull's heal-mirror) so post_doc can tell the two
+// apart by content fingerprint. sync_readonly_warned dedupes the
+// one-line warning across --watch passes.
+var sync_readonly_refs = []string{}
+var sync_readonly_warned = []string{}
+var sync_push_peer = ""
+
 // Read-path provisioning gate, set by sync_one_ref before each remote
 // fetch (and pinned to 0 around canon_tombs, whose remote fetch is not a
 // sync decision):
@@ -78,6 +94,36 @@ func sync_deny_ref(ref) {
         " remote — skipping it this pass (the token cannot write it;" +
         " collections pulled before discovery was scoped may need" +
         " removing locally)")
+}
+
+// remote_push_noop reports whether the remote write post_doc is handling
+// is a content-noop: the doc being written is fingerprint-identical to
+// the remote record it would overwrite (sync_push_peer — the twin a
+// push replaces, or the source doc of a pull's heal-mirror). That is
+// the signature of a pulled doc re-stamped _mtime: sync stamps the
+// local copy on pull, local then wins LWW, and every pass retries a
+// push the remote's read-only policy must refuse (#196). A missing
+// peer (local-only push, heal path) or any content difference makes it
+// a genuine write that must fail honestly.
+func remote_push_noop(ref, doc) {
+    if sync_push_peer == "" { return false }
+    return rec_fingerprint(ref, doc) == rec_fingerprint(ref, sync_push_peer)
+}
+
+// Mark ref remote-read-only for the rest of the pass and say so once
+// per process. Only reached for the administered-privately 403 on an
+// explicit ref whose refused write was a content-noop — pulls continue
+// (unlike sync_deny_ref), while genuine local changes still fail the
+// pass so unwritable edits cannot diverge silently.
+func sync_mark_readonly(ref) {
+    if !has_ref(sync_readonly_refs, ref) {
+        sync_readonly_refs = append(sync_readonly_refs, ref)
+    }
+    if has_ref(sync_readonly_warned, ref) { return }
+    sync_readonly_warned = append(sync_readonly_warned, ref)
+    perr("machin-365: sync: " + ref + " is read-only for this token on" +
+        " the remote — pulled records still sync, but local changes" +
+        " cannot be pushed (writes answered 'administered privately')")
 }
 
 // claim of the remote access token; "" for missing claims or non-JWT

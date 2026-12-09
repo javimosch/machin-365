@@ -50,7 +50,8 @@ func fake_read(fd) (req) {
 // st is one server's whole state: "n" mints ids, "d|<ref>|<id>" holds the
 // raw stored document, "denyref" names a collection that answers the
 // private-admin 403 on collection-level calls (record routes still work,
-// like bkn scoping by verb).
+// like bkn scoping by verb), "wdenyref" names a read-only collection —
+// GETs answer normally, POSTs and DELETEs get the same 403 (#196).
 func fake_list(st, ref) (out) {
     out = "["
     first := true
@@ -94,16 +95,19 @@ func fake_route(st, req) (resp) {
     if len(segs) >= 4 && segs[0] == "v1" && segs[1] == "store" {
         ref := segs[2] + "/" + segs[3]
         denied := st["denyref"] != "" && ref == st["denyref"] && len(segs) == 4
-        if denied {
+        wdenied := st["wdenyref"] != "" && ref == st["wdenyref"] &&
+            (method == "POST" || method == "DELETE")
+        blocked := denied || wdenied
+        if blocked {
             status = "403 Forbidden"
             out = "{\"ok\":false,\"error\":{\"message\":" +
                 "\"this collection is administered privately\",\"type\":\"forbidden\"}}"
         }
-        if !denied && method == "GET" && len(segs) == 4 {
+        if !blocked && method == "GET" && len(segs) == 4 {
             status = "200 OK"
             out = "{\"ok\":true,\"records\":" + fake_list(st, ref) + "}"
         }
-        if !denied && method == "GET" && len(segs) >= 5 {
+        if !blocked && method == "GET" && len(segs) >= 5 {
             doc := st["d|" + ref + "|" + segs[4]]
             if doc == "" {
                 status = "404 Not Found"
@@ -113,7 +117,7 @@ func fake_route(st, req) (resp) {
                 out = "{\"ok\":true,\"record\":" + doc + "}"
             }
         }
-        if !denied && method == "POST" && len(segs) == 4 {
+        if !blocked && method == "POST" && len(segs) == 4 {
             iv, ie := json_get(body, ".id")
             id := ""
             if ie == "" { id = parse(iv, "") }
@@ -132,7 +136,7 @@ func fake_route(st, req) (resp) {
             status = "200 OK"
             out = "{\"ok\":true,\"record\":" + body + "}"
         }
-        if !denied && method == "DELETE" {
+        if !blocked && method == "DELETE" {
             // A bare collection DELETE (no record id) answers 405 so sync's
             // api_del_mode probe picks the record-path form, like the Go
             // bkn; record deletes then arrive as /v1/store/<ns>/<coll>/<id>.
@@ -157,15 +161,24 @@ func fake_route(st, req) (resp) {
 }
 
 // One accept loop per fake server; docs stay in this goroutine's map so the
-// two servers share no state. denyref is the collection-level 403 target
-// ("" = nothing denied). ready <- 1 once listen() has bound.
-func fake_bkn(port, ready, denyref) {
+// two servers share no state. denyref is the collection-level 403 target,
+// wdenyref the read-only (GET ok, POST/DELETE 403) target, seeds maps
+// "<ref>|<id>" to a pre-stored raw document ("" targets = nothing denied).
+// ready <- 1 once listen() has bound.
+func fake_bkn(port, ready, denyref, wdenyref, seeds) {
     srv := listen(port)
     if srv <= 0 { return }
     ready <- 1
     st := make(map[string]string)
     st["n"] = "0"
     st["denyref"] = denyref
+    st["wdenyref"] = wdenyref
+    ks := keys(seeds)
+    i := 0
+    while i < len(ks) {
+        st["d|" + ks[i]] = seeds[ks[i]]
+        i = i + 1
+    }
     while true {
         c := accept(srv)
         if c <= 0 { continue }
@@ -202,8 +215,13 @@ func err_has(a, b) {
 
 func main() {
     ready := make(chan int)
-    go fake_bkn(18993, ready, "")
-    go fake_bkn(18994, ready, "m365/secret")
+    // pub/board on the remote answers GETs but 403s writes — the
+    // public-read/admin-write shape from #196; it starts with one row
+    // an admin wrote (no _mtime, no tenancy stamp).
+    remote_seeds := make(map[string]string)
+    remote_seeds["pub/board|p1"] = "{\"id\":\"p1\",\"body\":\"hello\"}"
+    go fake_bkn(18993, ready, "", "", make(map[string]string))
+    go fake_bkn(18994, ready, "m365/secret", "pub/board", remote_seeds)
     r1 := <-ready
     r2 := <-ready
     assert(r1 == 1 && r2 == 1, "both fake bkn servers listening")
@@ -244,6 +262,42 @@ func main() {
     assert(sync_err_count == 0, "discovered denied ref stays fail-soft")
     assert(has_ref(sync_denied_refs, "m365/secret"),
         "discovered denied ref marked skipped")
+
+    // 3. #196: an explicit ref the remote reads but refuses writes must
+    //    not fail the pass on pull-echo push-backs — a pulled doc gets
+    //    _mtime stamped locally, local wins LWW, and the push-back 403s
+    //    forever. Content-noop pushes are skipped; genuine local changes
+    //    still fail honestly.
+    sync_discovered = false
+    ro := []string{"pub/board"}
+
+    // pass 1: p1 pulls down; the heal-mirror POST that writes the stamped
+    // copy back to the read-only remote is a content-noop — clean pass.
+    sync_pass_once(ro)
+    assert_eq_int(sync_err_count, 0,
+        "read-only remote: pull + stamp-mirror stays clean")
+    assert_eq_str(fake_field(sync_local, "pub/board", "p1", ".body"),
+        "hello", "read-only remote record pulled locally")
+
+    // pass 2: the local _mtime stamp now wins LWW → push-back 403 → the
+    // fingerprint still matches the remote twin → skipped, no error.
+    sync_pass_once(ro)
+    assert_eq_int(sync_err_count, 0,
+        "re-stamped pull push-back skipped on read-only remote")
+    assert(has_ref(sync_readonly_refs, "pub/board"),
+        "read-only remote ref marked for the pass")
+
+    // pass 3: a genuine local edit diverges from the remote twin → the
+    // refused push carries real content → the pass fails honestly.
+    stt, body, err = http_request("POST", sync_local + "/v1/store/pub/board",
+        []string{"Content-Type: application/json"},
+        "{\"id\":\"p1\",\"body\":\"edited\"}")
+    assert(err == "" && stt == 200, "local edit write reaches fake local")
+    sync_pass_once(ro)
+    assert(sync_err_count == 1,
+        "real local change on read-only remote still fails the pass")
+    assert(err_has("pub/board", "administered privately"),
+        "refused write reported as administered privately")
 
     test_summary()
 }
