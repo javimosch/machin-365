@@ -53,9 +53,12 @@ func sync_fail_kind() (k) {
         if has_prefix(m, "remote ") {
             remote = true
             if contains(m, "connect") { return "remote connect" }
-            if contains(m, "HTTP 401") || contains(m, "HTTP 403") {
-                return "remote auth"
-            }
+            // sync_remote_auth_err carries auth_class_err's verdict for
+            // the pass: only credential-recoverable failures (401, or the
+            // org-scope 403s) count. A permission denial like
+            // "administered privately" is not fixed by re-login, so it
+            // must not heartbeat as "remote auth" (#198).
+            if sync_remote_auth_err { return "remote auth" }
         } else if has_prefix(m, "local ") && contains(m, "connect") {
             return "local connect"
         }
