@@ -217,9 +217,12 @@ func main() {
     ready := make(chan int)
     // pub/board on the remote answers GETs but 403s writes — the
     // public-read/admin-write shape from #196; it starts with one row
-    // an admin wrote (no _mtime, no tenancy stamp).
+    // an admin wrote (no _mtime, no tenancy stamp), plus r1 carrying a
+    // future-dated _mtime like a fast-clock teammate's write (#198).
     remote_seeds := make(map[string]string)
     remote_seeds["pub/board|p1"] = "{\"id\":\"p1\",\"body\":\"hello\"}"
+    remote_seeds["pub/board|r1"] = "{\"id\":\"r1\",\"body\":\"poisoned\"," +
+        "\"_mtime\":" + str(now_ms() + 7200000) + "}"
     go fake_bkn(18993, ready, "", "", make(map[string]string))
     go fake_bkn(18994, ready, "m365/secret", "pub/board", remote_seeds)
     r1 := <-ready
@@ -298,6 +301,25 @@ func main() {
         "real local change on read-only remote still fails the pass")
     assert(err_has("pub/board", "administered privately"),
         "refused write reported as administered privately")
+
+    // 4. #198: r1's future-dated _mtime makes heal_future_mtimes re-POST
+    //    the clamped doc on every pass — on a read-only remote that write
+    //    can never land, so its private-admin 403 must stay quiet (the
+    //    heal doc is fingerprint-identical to the record it overwrites)
+    //    instead of failing every pass forever. The passes above already
+    //    assert err_count == 0 with r1 present; check both mirrors.
+    _, rbody, _ := http_request("GET",
+        sync_remote + "/v1/store/pub/board/r1", []string{}, "")
+    rmtv, rme := json_get(rbody, ".record._mtime")
+    assert(rme == "" && parse_int(trim(rmtv)) > now_ms(),
+        "remote keeps its future _mtime — only a writer token can heal it")
+    _, lbody, _ := http_request("GET",
+        sync_local + "/v1/store/pub/board/r1", []string{}, "")
+    lmtv, lme := json_get(lbody, ".record._mtime")
+    assert(lme == "" && parse_int(trim(lmtv)) <= now_ms() + mtime_skew_ms,
+        "local mirror carries the clamped stamp")
+    assert_eq_str(fake_field(sync_local, "pub/board", "r1", ".body"),
+        "poisoned", "future-dated record pulled locally")
 
     test_summary()
 }

@@ -206,6 +206,14 @@ func sync_write_rec(ref, rec, to_remote, peer) (ok) {
 // exempt: markers legitimately carry record_mtime+1 up to the wider
 // tomb horizon. Docs stamp() cannot rewrite (jset_mtime failure) are
 // skipped rather than re-POSTed unchanged every pass.
+//
+// The heal write changes only the sync-owned _mtime, so the stamped doc
+// is fingerprint-identical to the record it would overwrite — exposed
+// as sync_push_peer, a private-admin 403 on the remote side classifies
+// as a content-noop and marks the ref read-only instead of failing
+// every pass on a write this token can never land (#198). The remote
+// copy keeps its poison, but rec_mtime_bounded already clamps reads and
+// the local mirror converges through the pull.
 func heal_future_mtimes(base, tok, ref, recs, side) {
     if ref == sync_tomb_coll { return }
     h := mtime_horizon()
@@ -217,7 +225,9 @@ func heal_future_mtimes(base, tok, ref, recs, side) {
             if doc != r {
                 perr("machin-365: sync: " + ref + "/" + rec_id(r) +
                     " had a future-dated _mtime — clamped to now")
+                sync_push_peer = r
                 post_doc(base, tok, ref, doc, side)
+                sync_push_peer = ""
             }
         }
         i = i + 1
