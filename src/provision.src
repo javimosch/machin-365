@@ -14,10 +14,11 @@
 // enough (a fresh pass, e.g. after token refresh, may carry an org).
 var sync_provision_tried = []string{}
 
-// sync_readonly_refs lists EXPLICITLY named refs whose remote side
-// refused a content-noop write with the administered-privately 403 —
-// a collection the token can read but not write (public read,
-// admin-only writes, #196). Unlike sync_denied_refs, pulls continue:
+// sync_readonly_refs lists refs whose remote side refused a
+// content-noop write with the administered-privately 403 — a
+// collection the token can read but not write (public read,
+// admin-only writes, #196; discovered refs included since #200).
+// Unlike sync_denied_refs, pulls continue:
 // read-only remote data must still replicate; only remote writes that
 // would change nothing (a pulled doc re-stamped _mtime) are skipped.
 // Writes carrying genuine local changes still go through and fail the
@@ -111,10 +112,10 @@ func remote_push_noop(ref, doc) {
 }
 
 // Mark ref remote-read-only for the rest of the pass and say so once
-// per process. Only reached for the administered-privately 403 on an
-// explicit ref whose refused write was a content-noop — pulls continue
-// (unlike sync_deny_ref), while genuine local changes still fail the
-// pass so unwritable edits cannot diverge silently.
+// per process. Only reached for the administered-privately 403 on a
+// refused write that was a content-noop — pulls continue (unlike
+// sync_deny_ref), while genuine local changes still fail the pass so
+// unwritable edits cannot diverge silently.
 func sync_mark_readonly(ref) {
     if !has_ref(sync_readonly_refs, ref) {
         sync_readonly_refs = append(sync_readonly_refs, ref)

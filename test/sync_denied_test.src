@@ -50,8 +50,9 @@ func fake_read(fd) (req) {
 // st is one server's whole state: "n" mints ids, "d|<ref>|<id>" holds the
 // raw stored document, "denyref" names a collection that answers the
 // private-admin 403 on collection-level calls (record routes still work,
-// like bkn scoping by verb), "wdenyref" names a read-only collection —
-// GETs answer normally, POSTs and DELETEs get the same 403 (#196).
+// like bkn scoping by verb), "wdenyref" names read-only collection(s) —
+// comma-separated — GETs answer normally, POSTs and DELETEs get the same
+// 403 (#196).
 func fake_list(st, ref) (out) {
     out = "["
     first := true
@@ -94,9 +95,14 @@ func fake_route(st, req) (resp) {
     out := "{\"ok\":false,\"error\":{\"message\":\"no such route\",\"type\":\"not_found\"}}"
     if len(segs) >= 4 && segs[0] == "v1" && segs[1] == "store" {
         ref := segs[2] + "/" + segs[3]
+        // "Bearer adm" writes past wdenyref like a real admin token —
+        // tests seed remote-side docs the sync token cannot write (#200).
+        admin := contains(to_lower(substr(req, 0, he)),
+            "authorization: bearer adm")
         denied := st["denyref"] != "" && ref == st["denyref"] && len(segs) == 4
-        wdenied := st["wdenyref"] != "" && ref == st["wdenyref"] &&
-            (method == "POST" || method == "DELETE")
+        wdenied := !admin && st["wdenyref"] != "" &&
+            (method == "POST" || method == "DELETE") &&
+            contains("," + st["wdenyref"] + ",", "," + ref + ",")
         blocked := denied || wdenied
         if blocked {
             status = "403 Forbidden"
@@ -162,7 +168,8 @@ func fake_route(st, req) (resp) {
 
 // One accept loop per fake server; docs stay in this goroutine's map so the
 // two servers share no state. denyref is the collection-level 403 target,
-// wdenyref the read-only (GET ok, POST/DELETE 403) target, seeds maps
+// wdenyref the comma-separated read-only (GET ok, POST/DELETE 403)
+// targets, seeds maps
 // "<ref>|<id>" to a pre-stored raw document ("" targets = nothing denied).
 // ready <- 1 once listen() has bound.
 func fake_bkn(port, ready, denyref, wdenyref, seeds) {
@@ -223,8 +230,10 @@ func main() {
     remote_seeds["pub/board|p1"] = "{\"id\":\"p1\",\"body\":\"hello\"}"
     remote_seeds["pub/board|r1"] = "{\"id\":\"r1\",\"body\":\"poisoned\"," +
         "\"_mtime\":" + str(now_ms() + 7200000) + "}"
+    remote_seeds["pub/feed|f1"] = "{\"id\":\"f1\",\"title\":\"one\"}"
     go fake_bkn(18993, ready, "", "", make(map[string]string))
-    go fake_bkn(18994, ready, "m365/secret", "pub/board", remote_seeds)
+    go fake_bkn(18994, ready, "m365/secret", "pub/board,pub/feed",
+        remote_seeds)
     r1 := <-ready
     r2 := <-ready
     assert(r1 == 1 && r2 == 1, "both fake bkn servers listening")
@@ -320,6 +329,55 @@ func main() {
         "local mirror carries the clamped stamp")
     assert_eq_str(fake_field(sync_local, "pub/board", "r1", ".body"),
         "poisoned", "future-dated record pulled locally")
+
+    // 5. #200: a DISCOVERED read-only collection must keep pulling —
+    //    the write-path 403 classifies like an explicit ref's (#196):
+    //    pull-echo push-backs are content-noops so the ref marks
+    //    read-only and pulls continue; only genuine local writes fail
+    //    loudly. pub/feed seeds carry no _mtime, the issue's signature.
+    sync_discovered = true
+    dro := []string{"pub/feed"}
+
+    // pass 1: f1 pulls down; the stamped heal-mirror push-back is
+    // refused but fingerprint-identical → read-only, clean pass.
+    sync_pass_once(dro)
+    assert_eq_int(sync_err_count, 0,
+        "discovered read-only remote: pull + stamp-mirror stays clean")
+    assert(has_ref(sync_readonly_refs, "pub/feed"),
+        "discovered read-only ref marked for the pass")
+    assert(!has_ref(sync_denied_refs, "pub/feed"),
+        "read-only ref is not write-denied — pulls must continue")
+
+    // pass 2: the remote gains f2 — the exact #200 freeze. The stamped
+    // f1 push-back 403s again but stays a content-noop; f2 must arrive.
+    stt, body, err = http_request("POST",
+        sync_remote + "/v1/store/pub/feed",
+        []string{"Authorization: Bearer adm",
+            "Content-Type: application/json"},
+        "{\"id\":\"f2\",\"title\":\"second\"}")
+    assert(err == "" && stt == 200, "seed second remote feed doc")
+    sync_pass_once(dro)
+    assert_eq_int(sync_err_count, 0,
+        "discovered read-only ref: refused push-back stays a noop")
+    assert(has_ref(sync_readonly_refs, "pub/feed"),
+        "discovered read-only ref marked again")
+    assert(!has_ref(sync_denied_refs, "pub/feed"),
+        "pulls still not denied on the discovered read-only ref")
+    assert_eq_str(fake_field(sync_local, "pub/feed", "f2", ".title"),
+        "second", "new remote doc pulled on a discovered ref (#200)")
+
+    // pass 3: a genuine local edit diverges from the remote twin → the
+    // refused push carries real content → the pass fails honestly,
+    // same as an explicit ref (#168).
+    stt, body, err = http_request("POST", sync_local + "/v1/store/pub/feed",
+        []string{"Content-Type: application/json"},
+        "{\"id\":\"f1\",\"title\":\"edited\"}")
+    assert(err == "" && stt == 200, "local edit write reaches fake local")
+    sync_pass_once(dro)
+    assert(sync_err_count == 1,
+        "real local change on discovered read-only remote fails the pass")
+    assert(err_has("pub/feed", "administered privately"),
+        "refused write reported as administered privately")
 
     test_summary()
 }

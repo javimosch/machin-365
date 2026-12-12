@@ -197,11 +197,12 @@ collection counts for every tenant), so sync also fetches one row per
 candidate and only names collections whose rows carry the caller's
 org/owner stamp (`m365/tasks(2), …`). When the local store discovered
 nothing at all (new device, post-`service reset`), it prints a
-ready-to-run `--collections` hint naming them. And if an explicitly
-named collection turns out read-only on the remote (public read,
-admin-only writes), pull-echo push-backs — a pulled doc re-stamped
-`_mtime` — are skipped instead of failing every pass; only writes that
-would actually change remote content still fail.
+ready-to-run `--collections` hint naming them. And if a synced
+collection turns out read-only on the remote (public read,
+admin-only writes — discovered refs included), pull-echo push-backs —
+a pulled doc re-stamped `_mtime` — are skipped instead of failing
+every pass; only writes that would actually change remote content
+still fail.
 
 **Deletes propagate via tombstones**: before deleting a synced doc, the app
 POSTs `{"ref":"ns/coll","id":"ns/coll|<id>","_mtime":T}` (`T` =
