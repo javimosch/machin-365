@@ -169,15 +169,18 @@ func post_doc(base, tok, ref, doc, side) {
         ok = (st == 200 || st == 201) && err == ""
     }
     if !ok {
-        ro := side == "remote" && is_private_admin_err(st, resp)
-        // A discovered ref the remote administers privately is skipped,
-        // not failed — see sync_deny_ref (#107). An explicit ref gets
-        // the same break only when the refused write changed nothing —
-        // a pulled doc re-stamped _mtime on a read-only collection
-        // (#196); genuine local writes and bad refs still fail (#168).
-        if ro && sync_discovered {
-            sync_deny_ref(ref)
-        } else if ro && remote_push_noop(ref, doc) {
+        // A refused write that changed nothing — a pulled doc
+        // re-stamped _mtime on a read-only collection (#196) — marks
+        // the ref read-only for the pass: pulls continue and later
+        // noop writes skip the refused call, while genuine local
+        // changes still fail honestly (#168). Discovered refs get the
+        // same classification (#200): reaching here means the remote
+        // ANSWERED the write, so the collection is readable and only
+        // writes are denied — sync_deny_ref is reserved for refs whose
+        // fetch the remote also refused (fetch_range, #107), where
+        // sync_ref_denied already skips this call.
+        if side == "remote" && is_private_admin_err(st, resp) &&
+            remote_push_noop(ref, doc) {
             sync_mark_readonly(ref)
         } else {
             sync_note_err(side, "POST /v1/store/" + ref, st, err, resp)
@@ -364,13 +367,13 @@ func api_delete(base, tok, ref, id, side) {
         []string{"Authorization: Bearer " + tok}, "")
     ok := (st == 200 || st == 204) && err == ""
     if !ok {
-        // A discovered ref the remote administers privately is skipped,
-        // not failed — see sync_deny_ref (#107).
-        if side == "remote" && sync_discovered && is_private_admin_err(st, resp) {
-            sync_deny_ref(ref)
-        } else {
-            sync_note_err(side, "DELETE " + path, st, err, resp)
-        }
+        // Same classification as post_doc (#200): a private-admin
+        // refusal that reaches here means the remote answered the
+        // delete, so the ref is readable — a genuine unwritable op
+        // fails honestly. Refs the remote refuses to even fetch are
+        // denied at fetch time (fetch_range, #107) and never reach
+        // this call (sync_ref_denied above).
+        sync_note_err(side, "DELETE " + path, st, err, resp)
     }
     return ok
 }

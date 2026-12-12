@@ -58,10 +58,12 @@ var sync_refresh_warned = false
 
 // sync_discovered is true when the ref set came from auto-discovery (no
 // --collections flag, no sync_collections config). Discovered refs get
-// fail-soft treatment on remote write-denial: a shared server lists
-// collections the token may read but not administer, and those must not
-// fail every pass (#107). Explicitly configured refs stay strict — the
-// user asked for them by name.
+// fail-soft treatment when the remote cannot even be read — the
+// administered-privately fetch refusal skips the ref for the pass
+// (#107). A remote that answers reads but refuses writes is read-only,
+// not absent: write refusals classify exactly like explicit refs —
+// content-noop pushes mark the ref read-only and pulls continue, while
+// genuine unwritable changes fail the pass (#196, #200).
 var sync_discovered = false
 
 // sync_denied_refs lists refs whose remote side answered the
