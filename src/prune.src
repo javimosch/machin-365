@@ -5,7 +5,10 @@
 // whose baked Exec= suite binary moved away used to sit in the OS app
 // menu forever. prune_desktops() sweeps desktop_dir() and removes entries
 // that can never launch again, while leaving every entry that still points
-// at a live home+binary untouched — whichever suite home owns it.
+// at a live home+binary untouched — whichever suite home owns it. A home
+// that came back empty (recreated, every app uninstalled) is dead weight
+// too: its installed.json no longer lists the app, so `run <id>` exits 1
+// on every click (#204).
 
 // desktop_field returns the value of the first line in desktop file
 // contents c starting with prefix (e.g. "Exec=" or the full
@@ -91,21 +94,119 @@ func exec_target_alive(tok) {
     return true
 }
 
+// exec_tokens splits a desktop Exec= value into its argument tokens.
+// Unquoted whitespace separates tokens; a double-quoted section
+// contributes its backslash-unescaped text and may fuse with adjacent
+// bare text into one token, per the desktop spec. An unclosed quote
+// still yields the tokens read so far — callers treat odd shapes as
+// unknown rather than dead.
+func exec_tokens(line) (toks) {
+    toks = []string{}
+    i := 0
+    n := len(line)
+    while i < n {
+        ch := substr(line, i, i + 1)
+        if ch == " " || ch == "\t" {
+            i = i + 1
+            continue
+        }
+        tok := ""
+        while i < n {
+            ch = substr(line, i, i + 1)
+            if ch == " " || ch == "\t" { break }
+            if ch == "\"" {
+                i = i + 1
+                while i < n {
+                    c2 := substr(line, i, i + 1)
+                    if c2 == "\\" && i + 1 < n {
+                        tok = tok + substr(line, i + 1, i + 2)
+                        i = i + 2
+                    } else if c2 == "\"" {
+                        i = i + 1
+                        break
+                    } else {
+                        tok = tok + c2
+                        i = i + 1
+                    }
+                }
+            } else {
+                tok = tok + ch
+                i = i + 1
+            }
+        }
+        toks = append(toks, tok)
+    }
+    return toks
+}
+
+// desktop_exec_id returns the app id an Exec= line launches through
+// `run <id>` — the only shape write_desktop_file emits for the suite
+// CLI — or "" for any other shape: a legacy entry pointing straight at
+// an app binary, a foreign launcher, or something unparseable, in which
+// case the registry check cannot apply and the entry stays. The program
+// token must basename to machin-365 so a coincidental `run` subcommand
+// on another binary does not inherit the registry verdict.
+func desktop_exec_id(line) (id) {
+    id = ""
+    t := exec_tokens(line)
+    if len(t) < 3 { return id }
+    if t[1] != "run" { return id }
+    if base_name(t[0]) != "machin-365" { return id }
+    return t[2]
+}
+
+// installed_in_home reports whether home's installed.json — the registry
+// `machin-365 run <id>` consults under that home's MACHIN_365_HOME —
+// lists id. known=false means the registry cannot be read well enough to
+// judge (a non-regular file, or contents that will not come back), so
+// the caller keeps the entry; a missing or empty registry reads as
+// "nothing installed" — the same empty result load_registry hands `run`.
+func installed_in_home(home, id) (known, yes) {
+    known = false
+    yes = false
+    p := home + "/installed.json"
+    k, sz, _ := stat(p)
+    if k == 0 {
+        known = true
+        return
+    }
+    if k != 1 { return }
+    s := read_file(p)
+    if s == "" {
+        if sz > 0 { return }
+        known = true
+        return
+    }
+    _, found := find_installed(parse(s, InstallRegistry{}), id)
+    known = true
+    yes = found
+    return
+}
+
 // desktop_dead_reason returns why a .desktop entry can never launch
-// again — the baked MACHIN_365_HOME dir is gone, or the Exec= program is
-// gone — or "" when the entry still points at something alive (or cannot
-// be proven dead, in which case it is kept).
+// again — the baked MACHIN_365_HOME dir is gone, the Exec= program is
+// gone, or the entry's own home's installed.json no longer lists the
+// app its `run <id>` launches — or "" when the entry still points at
+// something alive (or cannot be proven dead, in which case it is kept).
 func desktop_dead_reason(c) {
     home := desktop_field(c, "Environment=MACHIN_365_HOME=")
     if home != "" && !is_dir(home) {
         return "suite home " + home + " is gone"
     }
-    tok := desktop_exec_token(desktop_field(c, "Exec="))
+    line := desktop_field(c, "Exec=")
+    tok := desktop_exec_token(line)
     if tok == "" { return "" }
     if !exec_target_alive(tok) {
         d := tok
         if substr(d, 0, 1) == "\"" { d = desktop_unquote(d) }
         return "launcher " + d + " is gone"
+    }
+    id := desktop_exec_id(line)
+    if id != "" && home != "" {
+        known, yes := installed_in_home(home, id)
+        if known && !yes {
+            return "app " + id + " is not installed in " + home
+        }
     }
     return ""
 }

@@ -1,0 +1,113 @@
+// desktop_prune_test.src — regression test for issue #204: prune must
+// also collect .desktop entries whose baked suite home still exists and
+// whose launcher binary still exists, but whose installed.json no longer
+// lists the app — the recreated/throwaway-home and uninstall-everything
+// cases that used to leave launchable-but-useless menu entries behind.
+//
+// Run via test/run.sh. Everything happens under MACHIN_365_HOME (a
+// throwaway dir set by run.sh): scratch homes and a fake launcher binary
+// named machin-365 stand in for real suite homes.
+
+func main() {
+    scratch := suite_home() + "/prune-204"
+    system("rm -rf '" + scratch + "'")
+    system("mkdir -p '" + scratch + "/bin' '" + scratch + "/home-live' '" + scratch + "/home-empty'")
+    // exec_target_alive stats the Exec program — an empty file named
+    // machin-365 is enough, and its basename is what desktop_exec_id
+    // requires.
+    write_file(scratch + "/bin/machin-365", "")
+    write_file(scratch + "/home-empty/installed.json", "{\"apps\":[]}")
+    write_file(scratch + "/home-live/installed.json",
+        "{\"apps\":[{\"id\":\"sheets\",\"version\":\"1\",\"bin\":\"/x\",\"installed_at\":\"0\"}]}")
+
+    // --- exec_tokens ----------------------------------------------------
+    t1 := exec_tokens("\"/a b/machin-365\" run \"sheets\"")
+    assert_eq_int(len(t1), 3, "quoted prog + run + id -> 3 tokens")
+    assert_eq_str(t1[0], "/a b/machin-365", "quoted token keeps inner space")
+    assert_eq_str(t1[1], "run", "middle token is run")
+    assert_eq_str(t1[2], "sheets", "id token unquoted")
+
+    t2 := exec_tokens("machin-365 run tasks")
+    assert_eq_int(len(t2), 3, "bare tokens split on whitespace")
+    assert_eq_str(t2[2], "tasks", "bare id token")
+
+    // a path with an escaped quote still tokenizes as one program
+    t3 := exec_tokens("\"/x\\\"y/machin-365\" run \"chat\"")
+    assert_eq_int(len(t3), 3, "escaped quote does not split the token")
+    assert_eq_str(t3[0], "/x\"y/machin-365", "escape collapses to the char")
+    assert_eq_str(t3[2], "chat", "id after escaped-quote prog")
+
+    // --- desktop_exec_id -------------------------------------------------
+    assert_eq_str(desktop_exec_id("\"/p/machin-365\" run \"sheets\""),
+        "sheets", "run <id> shape yields the id")
+    assert_eq_str(desktop_exec_id("machin-365 run tasks --flag"),
+        "tasks", "extra args after the id are ignored")
+    assert_eq_str(desktop_exec_id("\"/p/other\" run \"sheets\""), "",
+        "non-machin-365 program -> no id")
+    assert_eq_str(desktop_exec_id("\"/p/machin-365\" sheets"), "",
+        "missing run verb -> no id")
+    assert_eq_str(desktop_exec_id("\"/p/machin-365\""), "",
+        "program alone -> no id")
+    assert_eq_str(desktop_exec_id("\"/p/apps/sheets/bin/sheets\""), "",
+        "legacy direct-binary Exec -> no id")
+
+    // --- installed_in_home ----------------------------------------------
+    known, yes := installed_in_home(scratch + "/home-live", "sheets")
+    assert(known && yes, "registered id -> known+yes")
+    known, yes = installed_in_home(scratch + "/home-live", "tasks")
+    assert(known && !yes, "unregistered id -> known+no")
+    known, yes = installed_in_home(scratch + "/home-empty", "sheets")
+    assert(known && !yes, "empty registry -> known+no")
+    known, yes = installed_in_home(scratch + "/home-missing", "sheets")
+    assert(known && !yes, "missing home registry -> known+no (empty)")
+    system("mkdir -p '" + scratch + "/home-dir/installed.json'")
+    known, yes = installed_in_home(scratch + "/home-dir", "sheets")
+    assert(!known, "installed.json that is a directory -> unknown, keep")
+
+    // --- desktop_dead_reason --------------------------------------------
+    entry := "[Desktop Entry]\n" +
+        "Exec=\"" + scratch + "/bin/machin-365\" run \"sheets\"\n" +
+        "Environment=MACHIN_365_HOME=" + scratch + "/home-empty\n"
+    why := desktop_dead_reason(entry)
+    assert(contains(why, "not installed"),
+        "live home+launcher, absent registry -> dead: " + why)
+
+    entry = "[Desktop Entry]\n" +
+        "Exec=\"" + scratch + "/bin/machin-365\" run \"sheets\"\n" +
+        "Environment=MACHIN_365_HOME=" + scratch + "/home-live\n"
+    assert_eq_str(desktop_dead_reason(entry), "",
+        "registered app -> entry stays")
+
+    // no baked home -> cannot prove -> stays
+    entry = "[Desktop Entry]\n" +
+        "Exec=\"" + scratch + "/bin/machin-365\" run \"sheets\"\n"
+    assert_eq_str(desktop_dead_reason(entry), "",
+        "missing Environment -> kept")
+
+    // foreign program with a run verb -> kept even with empty registry
+    entry = "[Desktop Entry]\n" +
+        "Exec=\"/bin/ls\" run \"sheets\"\n" +
+        "Environment=MACHIN_365_HOME=" + scratch + "/home-empty\n"
+    assert_eq_str(desktop_dead_reason(entry), "",
+        "non-suite program -> kept")
+
+    // legacy direct-binary Exec, binary alive, registry empty -> kept
+    system("mkdir -p '" + scratch + "/home-legacy/apps/sheets/bin'")
+    write_file(scratch + "/home-legacy/installed.json", "{\"apps\":[]}")
+    write_file(scratch + "/home-legacy/apps/sheets/bin/sheets", "")
+    entry = "[Desktop Entry]\n" +
+        "Exec=\"" + scratch + "/home-legacy/apps/sheets/bin/sheets\"\n" +
+        "Environment=MACHIN_365_HOME=" + scratch + "/home-legacy\n"
+    assert_eq_str(desktop_dead_reason(entry), "",
+        "legacy Exec shape -> kept (no id to check)")
+
+    // home gone still reports the old reason first
+    entry = "[Desktop Entry]\n" +
+        "Exec=\"" + scratch + "/bin/machin-365\" run \"sheets\"\n" +
+        "Environment=MACHIN_365_HOME=" + scratch + "/home-gone\n"
+    assert(contains(desktop_dead_reason(entry), "suite home"),
+        "missing home dir -> old dead reason wins")
+
+    system("rm -rf '" + scratch + "'")
+    test_summary()
+}
