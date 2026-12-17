@@ -21,13 +21,16 @@
 //     opposite store so both sides pin the same sane value; without
 //     the mirror the raw stamp would keep winning reads on the store
 //     that was not written.
-//   - heal_future_mtimes covers what the write bound cannot reach: a
-//     poisoned record sitting IDENTICAL on both sides never goes
-//     through stamp() (the merge reads "same" and writes nothing), so
-//     its raw stamp would survive forever — and because the read bound
-//     moves with now, a fixed tombstone marker eventually loses to it.
-//     Each fetch re-POSTs stored docs beyond the horizon, converging
-//     the value to now on that side independently of the merge.
+//   - heal_mtimes covers what the write bound cannot reach: a poisoned
+//     record sitting IDENTICAL on both sides never goes through stamp()
+//     (the merge reads "same" and writes nothing), so its raw stamp
+//     would survive forever — and because the read bound moves with
+//     now, a fixed tombstone marker eventually loses to it. Each fetch
+//     re-POSTs stored docs beyond the horizon, converging the value to
+//     now on that side independently of the merge. The same gap applies
+//     to epoch-seconds stamps (#206): identical-on-both-sides records
+//     never reach stamp() either, so without a fetch-time heal the
+//     suspect warning re-fires on every pass forever.
 //
 // Tombstone markers get a wider WRITE horizon (now + 2*skew): a
 // back-filled marker is stamped at max(now, record_mtime + 1) so it
@@ -54,7 +57,11 @@
 // (1e11 ms ≈ 1973-03), so a positive value under it is read as seconds
 // and scaled ×1000 — the same instant, in the documented unit. rec_mtime
 // is the single read funnel, so records, tombstones and manifests all
-// compare in ms; the stored doc keeps its original value.
+// compare in ms. stamp() persists the scaled value on every write and
+// heal_mtimes re-POSTs it on fetch, so the stored doc converges to ms
+// instead of keeping its original value and re-warning every pass
+// (#206); only a side sync cannot write (read-only remote) keeps the
+// raw stamp, where reads still scale it.
 var mtime_ms_floor = 100000000000
 
 func norm_mtime(mt) {
@@ -70,14 +77,20 @@ func rec_mtime(rec) (mt) {
     return norm_mtime(parse_int(trim(v)))
 }
 
+// true when the stored _mtime sits in the epoch-seconds band — the raw
+// value norm_mtime scales ×1000 on read but that nothing persisted.
+func mtime_seconds(rec) {
+    v, e := json_get(rec, "._mtime")
+    if e != "" { return false }
+    mt := parse_int(trim(v))
+    return mt > 0 && mt < mtime_ms_floor
+}
+
 // count records whose _mtime sits in the epoch-seconds band — fetch_range
 // calls this once per fetched doc so the pass can warn about mixed-unit
 // writers instead of silently scaling them forever.
 func note_mtime_suspect(rec) {
-    v, e := json_get(rec, "._mtime")
-    if e != "" { return }
-    mt := parse_int(trim(v))
-    if mt > 0 && mt < mtime_ms_floor {
+    if mtime_seconds(rec) {
         sync_mtime_suspect = sync_mtime_suspect + 1
     }
 }
@@ -132,7 +145,8 @@ func jset_mtime(rec, mt) {
     return v
 }
 
-// ensure _mtime is present and sane: inject now_ms() when absent, and
+// ensure _mtime is present and sane: inject now_ms() when absent, scale
+// epoch-seconds values into the ms band reads already use (#206), and
 // clamp values beyond the collection's write horizon to now_ms() — a
 // poisoned future stamp degrades to "recent" instead of winning LWW
 // and tombstones forever (#129).
@@ -144,6 +158,17 @@ func stamp(rec, ref) {
         // as epoch 0 in every comparison — the same hole as an absent
         // field. jset_mtime rewrites it whatever shape it had.
         if mt <= 0 { return jset_mtime(rec, now_ms()) }
+        // norm_mtime already reads seconds stamps as mt*1000 — persist
+        // that value so the stored doc stops re-firing the suspect
+        // warning every pass. A seconds stamp whose scaled value lands
+        // beyond the write horizon is a fast-clock write like #129's —
+        // clamp it to now instead of pinning the skew.
+        if mt < mtime_ms_floor {
+            nmt := mt * 1000
+            if nmt <= mtime_write_horizon(ref) { return jset_mtime(rec, nmt) }
+            sync_mtime_clamped = sync_mtime_clamped + 1
+            return jset_mtime(rec, now_ms())
+        }
         if mt <= mtime_write_horizon(ref) { return rec }
         sync_mtime_clamped = sync_mtime_clamped + 1
         return jset_mtime(rec, now_ms())
@@ -195,17 +220,22 @@ func sync_write_rec(ref, rec, to_remote, peer) (ok) {
     return ok
 }
 
-// Re-POST fetched records whose stored _mtime sits beyond the record
-// horizon: stamp() only runs when a merge writes the doc, so poison
-// that is identical on both sides (or never conflicts) would keep its
-// raw stamp forever — and rec_mtime_bounded's moving horizon means a
-// fixed tombstone eventually loses to it (#129). Healing on fetch
-// converges each side's stored value to now independently; the pass's
-// in-memory recs are untouched, so this pass's comparisons are
-// unchanged and the next fetch sees the sane value. sync/tombstones is
-// exempt: markers legitimately carry record_mtime+1 up to the wider
-// tomb horizon. Docs stamp() cannot rewrite (jset_mtime failure) are
-// skipped rather than re-POSTed unchanged every pass.
+// Re-POST fetched records whose stored _mtime stamp() cannot reach
+// through the merge: values beyond the record horizon (clamped to now,
+// #129) and epoch-seconds values (scaled ×1000 into the ms band reads
+// already use, #206). stamp() only runs when a merge writes the doc, so
+// poison that is identical on both sides (or never conflicts) would
+// keep its raw stamp forever — and rec_mtime_bounded's moving horizon
+// means a fixed tombstone eventually loses to a future stamp, while an
+// unhealed seconds stamp re-fires the suspect warning on every pass.
+// Healing on fetch converges each side's stored value independently;
+// the pass's in-memory recs are untouched, so this pass's comparisons
+// are unchanged and the next fetch sees the sane value.
+// sync/tombstones is exempt from the horizon check: markers legitimately
+// carry record_mtime+1 up to the wider tomb horizon. Seconds-scale
+// markers are never legitimate — sync writes markers in ms — so they
+// heal like any record. Docs stamp() cannot rewrite (jset_mtime
+// failure) are skipped rather than re-POSTed unchanged every pass.
 //
 // The heal write changes only the sync-owned _mtime, so the stamped doc
 // is fingerprint-identical to the record it would overwrite — exposed
@@ -214,17 +244,23 @@ func sync_write_rec(ref, rec, to_remote, peer) (ok) {
 // every pass on a write this token can never land (#198). The remote
 // copy keeps its poison, but rec_mtime_bounded already clamps reads and
 // the local mirror converges through the pull.
-func heal_future_mtimes(base, tok, ref, recs, side) {
-    if ref == sync_tomb_coll { return }
+func heal_mtimes(base, tok, ref, recs, side) {
     h := mtime_horizon()
     i := 0
     while i < len(recs) {
         r := recs[i]
-        if rec_mtime(r) > h {
+        secs := mtime_seconds(r)
+        if secs || (ref != sync_tomb_coll && rec_mtime(r) > h) {
             doc := stamp(r, ref)
             if doc != r {
-                perr("machin-365: sync: " + ref + "/" + rec_id(r) +
-                    " had a future-dated _mtime — clamped to now")
+                if secs {
+                    perr("machin-365: sync: " + ref + "/" + rec_id(r) +
+                        " had an epoch-second _mtime — rewrote the" +
+                        " stored copy to ms")
+                } else {
+                    perr("machin-365: sync: " + ref + "/" + rec_id(r) +
+                        " had a future-dated _mtime — clamped to now")
+                }
                 sync_push_peer = r
                 post_doc(base, tok, ref, doc, side)
                 sync_push_peer = ""

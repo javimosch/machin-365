@@ -147,9 +147,11 @@ a live tombstone already condemns keep their epoch-0 read, so deletes
 still win over ambiguous unstamped writes. A value in the epoch-seconds range (~1e9–1e10,
 what `date +%s` or `time.time()` produce) is not a plausible ms
 timestamp, so sync reads it as seconds and scales it ×1000 rather than
-letting it lose every comparison as "ancient"; each pass prints a
-one-line warning when it sees them, so mixed-unit writers surface
-instead of diverging. `_mtime` is trusted only up to a skew horizon of
+letting it lose every comparison as "ancient" — and persists the scaled
+value whenever it writes the doc (or re-POSTs it on fetch when the merge
+has nothing to write), so the stored stamp converges to ms instead of
+re-warning every pass; each pass prints a one-line warning when it sees
+them, so mixed-unit writers surface instead of diverging. `_mtime` is trusted only up to a skew horizon of
 **15 minutes** past now: a stamp beyond that (client clock skew, a unit
 bug writing µs/ns) is rewritten to the current time when sync writes
 the doc, and reads treat it as the horizon — a poisoned future timestamp

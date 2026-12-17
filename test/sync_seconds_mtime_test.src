@@ -1,0 +1,268 @@
+// sync_seconds_mtime_test.src — regression test for issue #206: a record
+// carrying an epoch-SECONDS _mtime (~1e9, what Date.now()/1000 or
+// time.time() produce) was scaled ×1000 on read but never rewritten, so
+// the "epoch-second-scale _mtime" warning re-fired on every sync pass
+// forever. Sync must now persist the normalized ms stamp — on merge
+// writes via stamp() and on fetch via heal_mtimes for records identical
+// on both sides — so the suspect count converges to zero.
+//
+// Two in-process fake bkn store servers (local + remote) speak just enough
+// of /v1/store — GET list/single, POST upsert, DELETE — for the real
+// sync_pass_once to run against.
+//
+// Run via test/run.sh (machin test framework/test.src + src/* minus main).
+
+// --- fake bkn ----------------------------------------------------------------
+
+// fake_read accumulates one HTTP request: headers through CRLFCRLF, then
+// exactly Content-Length body bytes (read() returns arbitrary chunks).
+func fake_read(fd) (req) {
+    buf := ""
+    while index(buf, "\r\n\r\n") < 0 {
+        c := read(fd)
+        if c == "" { return "" }
+        buf = buf + c
+    }
+    he := index(buf, "\r\n\r\n")
+    head := substr(buf, 0, he)
+    lh := to_lower(head)
+    cl := 0
+    p := index(lh, "content-length:")
+    if p >= 0 {
+        i := p + 15
+        while i < len(lh) && substr(lh, i, i + 1) == " " { i = i + 1 }
+        n := 0
+        while i < len(lh) {
+            ch := substr(lh, i, i + 1)
+            if ch < "0" || ch > "9" { break }
+            n = n * 10 + parse_int(ch)
+            i = i + 1
+        }
+        cl = n
+    }
+    body := substr(buf, he + 4, len(buf))
+    while len(body) < cl {
+        c := read(fd)
+        if c == "" { break }
+        body = body + c
+    }
+    return head + "\r\n\r\n" + body
+}
+
+// st is one server's whole state: "n" mints ids, "d|<ref>|<id>" holds the
+// raw stored document (id inside, like bkn's read-merged shape).
+func fake_list(st, ref) (out) {
+    out = "["
+    first := true
+    p := "d|" + ref + "|"
+    ks := keys(st)
+    i := 0
+    while i < len(ks) {
+        k := ks[i]
+        if has_prefix(k, p) {
+            if !first { out = out + "," }
+            first = false
+            out = out + st[k]
+        }
+        i = i + 1
+    }
+    return out + "]"
+}
+
+func fake_route(st, req) (resp) {
+    le := index(req, "\r\n")
+    line := substr(req, 0, le)
+    sp1 := index(line, " ")
+    rest := substr(line, sp1 + 1, len(line))
+    sp2 := index(rest, " ")
+    method := substr(line, 0, sp1)
+    path := substr(rest, 0, sp2)
+    q := index(path, "?")
+    if q >= 0 { path = substr(path, 0, q) }
+    he := index(req, "\r\n\r\n")
+    body := ""
+    if he >= 0 { body = substr(req, he + 4, len(req)) }
+    segs := []string{}
+    parts := split(path, "/")
+    i := 0
+    while i < len(parts) {
+        if parts[i] != "" { segs = append(segs, parts[i]) }
+        i = i + 1
+    }
+    status := "404 Not Found"
+    out := "{\"ok\":false,\"error\":{\"message\":\"no such route\",\"type\":\"not_found\"}}"
+    if len(segs) >= 4 && segs[0] == "v1" && segs[1] == "store" {
+        ref := segs[2] + "/" + segs[3]
+        if method == "GET" && len(segs) == 4 {
+            status = "200 OK"
+            out = "{\"ok\":true,\"records\":" + fake_list(st, ref) + "}"
+        }
+        if method == "GET" && len(segs) >= 5 {
+            doc := st["d|" + ref + "|" + segs[4]]
+            if doc == "" {
+                status = "404 Not Found"
+                out = "{\"ok\":false,\"error\":{\"message\":\"record not found\",\"type\":\"not_found\"}}"
+            } else {
+                status = "200 OK"
+                out = "{\"ok\":true,\"record\":" + doc + "}"
+            }
+        }
+        if method == "POST" && len(segs) == 4 {
+            iv, ie := json_get(body, ".id")
+            id := ""
+            if ie == "" { id = parse(iv, "") }
+            if id == "" {
+                n := parse_int(st["n"]) + 1
+                st["n"] = str(n)
+                id = "id-" + str(n)
+                inner := substr(body, 1, len(body) - 1)
+                if trim(inner) == "" {
+                    body = "{\"id\":\"" + id + "\"}"
+                } else {
+                    body = substr(body, 0, len(body) - 1) + ",\"id\":\"" + id + "\"}"
+                }
+            }
+            st["d|" + ref + "|" + id] = body
+            status = "200 OK"
+            out = "{\"ok\":true,\"record\":" + body + "}"
+        }
+        if method == "DELETE" {
+            if len(segs) == 4 {
+                status = "405 Method Not Allowed"
+                out = "{\"ok\":false,\"error\":{\"message\":\"unsupported method\",\"type\":\"method_not_allowed\"}}"
+            } else {
+                k := "d|" + ref + "|" + segs[4]
+                if st[k] == "" {
+                    status = "404 Not Found"
+                    out = "{\"ok\":false,\"error\":{\"message\":\"record not found\",\"type\":\"not_found\"}}"
+                } else {
+                    delete(st, k)
+                    status = "200 OK"
+                    out = "{\"ok\":true,\"deleted\":\"" + segs[4] + "\"}"
+                }
+            }
+        }
+    }
+    return "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
+        str(len(out)) + "\r\nConnection: close\r\n\r\n" + out
+}
+
+// One accept loop per fake server; docs stay in this goroutine's map so the
+// two servers share no state. ready <- 1 once listen() has bound.
+func fake_bkn(port, ready) {
+    srv := listen(port)
+    if srv <= 0 { return }
+    ready <- 1
+    st := make(map[string]string)
+    st["n"] = "0"
+    while true {
+        c := accept(srv)
+        if c <= 0 { continue }
+        socket_timeout(c, 10000)
+        req := fake_read(c)
+        if req != "" { write(c, fake_route(st, req)) }
+        close(c)
+    }
+}
+
+// --- assertions ---------------------------------------------------------------
+
+// fake_raw GETs one record and returns a field's raw JSON token ("" on miss).
+func fake_raw(base, ref, id, field) {
+    stt, body, err := http_request("GET",
+        base + "/v1/store/" + ref + "/" + id, []string{}, "")
+    if err != "" || stt != 200 { return "" }
+    v, e := json_get(body, ".record" + field)
+    if e != "" { return "" }
+    return trim(v)
+}
+
+// fake_field is fake_raw with the JSON string unquoted via parse().
+func fake_field(base, ref, id, field) {
+    return parse(fake_raw(base, ref, id, field), "")
+}
+
+func fake_post(base, ref, doc) {
+    _, _, _ = http_request("POST", base + "/v1/store/" + ref,
+        []string{"Content-Type: application/json"}, doc)
+}
+
+func main() {
+    ready := make(chan int)
+    go fake_bkn(18993, ready)
+    go fake_bkn(18994, ready)
+    r1 := <-ready
+    r2 := <-ready
+    assert(r1 == 1 && r2 == 1, "both fake bkn servers listening")
+
+    sync_local = "http://127.0.0.1:18993"
+    sync_local_tok = "t"
+    sync_remote = "http://127.0.0.1:18994"
+    sync_remote_tok = "t"
+    ref := "m365/notes"
+    refs := []string{ref}
+
+    // Epoch-seconds stamps (~1.7e9 — the Date.now()/1000 / time.time()
+    // band from the issue). s1 < s2 gives the divergent pair a
+    // deterministic LWW order after ×1000 scaling.
+    s1 := 1700000000
+    s2 := 1700000001
+
+    // Seed the issue's states: identical seconds stamps on both sides
+    // (the post-pass-1 divergence the warning used to re-fire on), a
+    // local-only and a remote-only seconds doc, and a divergent pair
+    // where each side's seconds stamp orders differently.
+    fake_post(sync_local, ref, "{\"id\":\"both-sec\",\"title\":\"same\",\"_mtime\":" + str(s1) + "}")
+    fake_post(sync_remote, ref, "{\"id\":\"both-sec\",\"title\":\"same\",\"_mtime\":" + str(s1) + "}")
+    fake_post(sync_local, ref, "{\"id\":\"local-sec\",\"title\":\"local only\",\"_mtime\":" + str(s1) + "}")
+    fake_post(sync_remote, ref, "{\"id\":\"remote-sec\",\"title\":\"remote only\",\"_mtime\":" + str(s1) + "}")
+    fake_post(sync_local, ref, "{\"id\":\"newer-sec\",\"title\":\"LOCAL\",\"_mtime\":" + str(s1) + "}")
+    fake_post(sync_remote, ref, "{\"id\":\"newer-sec\",\"title\":\"REMOTE\",\"_mtime\":" + str(s2) + "}")
+    fake_post(sync_local, ref, "{\"id\":\"older-sec\",\"title\":\"LOCAL\",\"_mtime\":" + str(s2) + "}")
+    fake_post(sync_remote, ref, "{\"id\":\"older-sec\",\"title\":\"REMOTE\",\"_mtime\":" + str(s1) + "}")
+
+    // Pass 1: fetches count every seconds-scale copy (local + remote),
+    // then heal_mtimes re-POSTs the normalized stamp on each side and
+    // stamp() normalizes the merge writes.
+    sync_pass_once(refs)
+    assert(sync_mtime_suspect > 0,
+        "pass 1 still sees epoch-second stamps (the warning fires once)")
+
+    // Every stored copy — including the identical-on-both-sides one the
+    // merge reads as `same` and never writes — now holds the ms value.
+    assert_eq_str(fake_raw(sync_local, ref, "both-sec", "._mtime"), str(s1 * 1000),
+        "identical local copy healed to ms")
+    assert_eq_str(fake_raw(sync_remote, ref, "both-sec", "._mtime"), str(s1 * 1000),
+        "identical remote copy healed to ms")
+    assert_eq_str(fake_raw(sync_local, ref, "local-sec", "._mtime"), str(s1 * 1000),
+        "local-only copy healed to ms")
+    assert_eq_str(fake_raw(sync_remote, ref, "local-sec", "._mtime"), str(s1 * 1000),
+        "pushed copy stored ms, not raw seconds")
+    assert_eq_str(fake_raw(sync_local, ref, "remote-sec", "._mtime"), str(s1 * 1000),
+        "pulled copy stored ms")
+    assert_eq_str(fake_raw(sync_remote, ref, "remote-sec", "._mtime"), str(s1 * 1000),
+        "pull source healed to ms")
+
+    // LWW still orders by the scaled instant: remote-newer pulls,
+    // local-newer pushes, each landing with the winner's ms stamp.
+    assert_eq_str(fake_field(sync_local, ref, "newer-sec", ".title"), "REMOTE",
+        "remote-newer seconds doc wins the pull")
+    assert_eq_str(fake_raw(sync_local, ref, "newer-sec", "._mtime"), str(s2 * 1000),
+        "pulled winner carries scaled ms stamp")
+    assert_eq_str(fake_field(sync_remote, ref, "older-sec", ".title"), "LOCAL",
+        "local-newer seconds doc wins the push")
+    assert_eq_str(fake_raw(sync_remote, ref, "older-sec", "._mtime"), str(s2 * 1000),
+        "pushed winner carries scaled ms stamp")
+
+    // Pass 2 — the issue's repro: the warning must converge to silence
+    // once both sides hold the normalized stamp.
+    sync_pass_once(refs)
+    assert_eq_int(sync_mtime_suspect, 0,
+        "no epoch-second stamps remain — suspect warning converged")
+    assert_eq_str(fake_field(sync_local, ref, "both-sec", ".title"), "same",
+        "content stable after heal pass")
+    assert_eq_str(fake_field(sync_remote, ref, "older-sec", ".title"), "LOCAL",
+        "push winner stable after heal pass")
+
+    test_summary()
+}
