@@ -2,9 +2,9 @@
 // The sample outputs are what machin-365 v0.4.0 prints.
 
 func main() {
-    cat := "tasks\tTasks\tdesktop\tinstalled 0.2.1\tTask list\nchat\tChat\tdesktop\tavailable\tRoom chat\nsite\tSite\tweb\tavailable\tx\n"
+    cat := "tasks\tTasks\tdesktop\tinstalled 0.2.1\tTask list\nchat\tChat\tdesktop\tavailable\tRoom chat\nnotes\tNotes\tcli\tinstalled 0.2.0\tNotes\nsite\tSite\tweb\tavailable\tx\n"
     apps := parse_catalog(cat)
-    assert_eq_int(len(apps), 2, "desktop apps only")
+    assert_eq_int(len(apps), 3, "desktop and cli apps listed, web stays out")
     assert_eq_str(apps[0].id, "tasks", "id")
     assert_eq_str(apps[1].name, "Chat", "name")
     assert(is_installed(apps[0].state), "installed")

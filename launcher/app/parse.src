@@ -9,14 +9,17 @@ type App struct {
 }
 
 // `catalog` prints id \t name \t kind \t state \t desc, one app per line.
-// Only desktop apps are listed: the launcher has no way to open other kinds.
+// desktop and cli apps are listed. A cli app opens by running its binary with
+// no arguments — what that means is the app's own choice (machin-notes opens
+// its embedded web UI). Kinds with no meaningful open (e.g. web services)
+// stay out.
 func parse_catalog(out) (apps) {
     apps = []App{}
     lines := split(out, "\n")
     i := 0
     while i < len(lines) {
         f := split(lines[i], "\t")
-        if len(f) >= 5 && f[2] == "desktop" {
+        if len(f) >= 5 && (f[2] == "desktop" || f[2] == "cli") {
             apps = append(apps, App{id: f[0], name: f[1], state: f[3], desc: f[4]})
         }
         i = i + 1
