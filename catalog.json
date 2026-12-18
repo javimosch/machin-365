@@ -70,19 +70,19 @@
    "name": "Notes",
    "kind": "cli",
    "repo": "javimosch/machin-notes",
-   "version": "0.2.0",
+   "version": "0.3.0",
    "bin": "machin-notes",
    "desc": "Agent-first, local-first markdown notes with an embedded web UI - offline-first, syncs when a server is configured",
    "assets": [
     {
      "platform": "linux-amd64",
-     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.2.0/machin-notes-linux-amd64",
-     "sha256": "3408cbc9b9bae18716f524d1c30943abf1a5ec8a4cb63c356af7cc708386f801"
+     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.3.0/machin-notes-linux-amd64",
+     "sha256": "dbf28d671c5718137414f1613aa82f3e46ae405d226d3e919d3b34a6d95987ef"
     },
     {
      "platform": "linux-arm64",
-     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.2.0/machin-notes-linux-arm64",
-     "sha256": "7b0c1e693648720f09f17eab3133557a78b457be25deaff089b746a2d2668ae4"
+     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.3.0/machin-notes-linux-arm64",
+     "sha256": "43488e1d7cb69c4d6f6277123e18f4e6cebe30e0a38c58b55503da1ecff1ff1a"
     }
    ]
   }
