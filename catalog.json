@@ -70,19 +70,19 @@
    "name": "Notes",
    "kind": "cli",
    "repo": "javimosch/machin-notes",
-   "version": "0.1.0",
+   "version": "0.2.0",
    "bin": "machin-notes",
-   "desc": "Agent-first, local-first markdown notes - a Notion-shaped job; offline-first, syncs when a server is configured",
+   "desc": "Agent-first, local-first markdown notes with an embedded web UI - offline-first, syncs when a server is configured",
    "assets": [
     {
      "platform": "linux-amd64",
-     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.1.0/machin-notes-linux-amd64",
-     "sha256": "91b850dabca8f530059d9333c0803c8d3453164d8e42f5d4d43b0aa4d8c5cea5"
+     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.2.0/machin-notes-linux-amd64",
+     "sha256": "3408cbc9b9bae18716f524d1c30943abf1a5ec8a4cb63c356af7cc708386f801"
     },
     {
      "platform": "linux-arm64",
-     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.1.0/machin-notes-linux-arm64",
-     "sha256": "6a8c3331c5d5dfbcc454e60a55f9270aea983aef0526a6d1de8164865c613263"
+     "url": "https://github.com/javimosch/machin-notes/releases/download/v0.2.0/machin-notes-linux-arm64",
+     "sha256": "7b0c1e693648720f09f17eab3133557a78b457be25deaff089b746a2d2668ae4"
     }
    ]
   }
