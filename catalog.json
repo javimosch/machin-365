@@ -7,19 +7,19 @@
    "name": "Tasks",
    "kind": "desktop",
    "repo": "javimosch/machin-tasks",
-   "version": "0.2.2",
+   "version": "0.3.0",
    "bin": "machin-tasks",
-   "desc": "Get-things-done task list - offline-first, syncs when a server is configured",
+   "desc": "Get-things-done task list - offline-first, agent-first CLI in the same binary, syncs when a server is configured",
    "assets": [
     {
      "platform": "linux-amd64",
-     "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.2.2/machin-tasks-linux-amd64",
-     "sha256": "3b01a9e570cc3f16347b1d9d5a3ed67dafc9db0daeba5f2d0f92b348f0355500"
+     "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.3.0/machin-tasks-linux-amd64",
+     "sha256": "47c4e5e8549f1c2845d50c6829be7226970cedae9f0697ae3af53b98b43392bf"
     },
     {
      "platform": "linux-arm64",
-     "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.2.2/machin-tasks-linux-arm64",
-     "sha256": "e5037ae99c121efcfe950f6aa11b1a34218b0cadaa19ee922865f56028c0b841"
+     "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.3.0/machin-tasks-linux-arm64",
+     "sha256": "95f95ed73ac1c24dee3cf777f7c042b2404cdd927b5ce2a418b0660ac619ba63"
     }
    ]
   },
