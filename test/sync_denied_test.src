@@ -311,7 +311,7 @@ func main() {
     assert(err_has("pub/board", "administered privately"),
         "refused write reported as administered privately")
 
-    // 4. #198: r1's future-dated _mtime makes heal_future_mtimes re-POST
+    // 4. #198: r1's future-dated _mtime makes heal_mtimes re-POST
     //    the clamped doc on every pass — on a read-only remote that write
     //    can never land, so its private-admin 403 must stay quiet (the
     //    heal doc is fingerprint-identical to the record it overwrites)
