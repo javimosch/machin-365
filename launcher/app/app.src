@@ -24,11 +24,22 @@ func apply(ev) {
         set_str("version", ev.version)
         return
     }
-    set_str("failed:" + ev.id, state_str("busy:" + ev.id, ""))
+    // A close reported while a restart is stopping the app is the stop
+    // itself, not a crash: swallow it or every restart surfaces a spurious
+    // "stopped with a problem" from the superseded run worker.
+    if ev.kind == "closed" && state_str("busy:" + ev.id, "") == "restart" { return }
+    verb := state_str("busy:" + ev.id, "")
+    set_str("failed:" + ev.id, verb)
     set_str("busy:" + ev.id, "")
     set_str("err:" + ev.id, ev.text)
     if ev.code != 0 && ev.text == "" {
         set_str("err:" + ev.id, "failed with exit code " + str(ev.code))
+    }
+    // Restart is stop chained into open: the stop action waited for the
+    // lock to free, so the run cannot bounce off the old copy.
+    if ev.kind == "action" && verb == "restart" && ev.code == 0 {
+        set_str("busy:" + ev.id, "open")
+        go run_worker(ev.id)
     }
     set_int("polled_at", 0)     // show the effect right away
 }
@@ -180,10 +191,23 @@ func app_card(a, w) {
             if busy == "install" {
                 text("Installing…", 14.0)
                 fg(C_MUTED)
+            } else if busy == "restart" {
+                text("Restarting…", 14.0)
+                fg(C_MUTED)
             } else if busy == "open" || index(state_str("running", ""), "," + a.id + ",") >= 0 {
                 dot(C_OK)
                 text("Open now", 14.0)
                 fg(C_MUTED)
+                // Restart matters most for apps that cannot know they are
+                // stale — a web UI keeps serving the page its server
+                // binary was built with until the process is replaced.
+                if busy == "" {
+                    if button_ghost("Restart") {
+                        set_str("busy:" + a.id, "restart")
+                        set_str("err:" + a.id, "")
+                        go action_worker(a.id, "stop " + sh_quote(a.id))
+                    }
+                }
             } else if is_installed(a.state) {
                 if button("Open") {
                     set_str("busy:" + a.id, "open")

@@ -505,6 +505,76 @@ func cmd_run(a) (code) {
     return code
 }
 
+// cmd_stop terminates a running app and waits for its run lock to free,
+// so a caller can chain stop -> run without racing the lock (the launcher's
+// Restart does exactly that). Idempotent: an app that is not running is a
+// reported no-op, exit 0. Matching is by the installed binary path with
+// pkill -f: the path lives under this suite home's apps/<id>/, so no foreign
+// process can carry it. TERM first — apps keep their exit handlers — then
+// KILL only if the lock outlives the grace window. Processes are killed
+// even when the lock is somehow free: a flock-less host or a crashed guard
+// must not strand them.
+func app_lock_held(id) {
+    if !has_flock() { return false }
+    if file_size(app_lock(id)) < 0 { return false }
+    return system("flock -n -E " + str(run_busy_code) + " -o " + shell_quote(app_lock(id)) + " true 2>/dev/null") == run_busy_code
+}
+
+func cmd_stop(a) (code) {
+    code = 0
+    if len(a) > 2 && is_help(a[2]) { println(cmd_usage("stop"))  return code }
+    id := ""
+    i := 2
+    while i < len(a) {
+        if id == "" { id = a[i] }
+        i = i + 1
+    }
+    if id == "" {
+        eprintln(cmd_usage("stop"))
+        return 2
+    }
+    r := load_registry()
+    t, found := find_installed(r, id)
+    if !found {
+        eprintln("machin-365: '" + id + "' is not installed")
+        return 1
+    }
+    held := app_lock_held(id)
+    // The bracket trick is load-bearing: pkill -f matches full cmdlines,
+    // and the sh -c wrapper system() spawns carries the pattern itself —
+    // an unmarked pattern always "matches" that shell. "[x]" matches the
+    // literal x but not the bracketed text the wrapper carries.
+    pat := "[" + substr(t.bin, 0, 1) + "]" + substr(t.bin, 1, len(t.bin))
+    rc := system("pkill -TERM -f " + shell_quote(pat) + " 2>/dev/null")
+    matched := rc == 0
+    if !held && !matched {
+        println(id + " is not running")
+        return code
+    }
+    // grace: the kernel drops the flock the instant the holder's last
+    // descriptor closes, so a free lock is the exact signal that the app
+    // is gone — no pid recycling guesses.
+    n := 0
+    while n < 20 && app_lock_held(id) {
+        sleep(200)
+        n = n + 1
+    }
+    if app_lock_held(id) {
+        x := system("pkill -KILL -f " + shell_quote(pat) + " 2>/dev/null")
+        n = 0
+        while n < 10 && app_lock_held(id) {
+            sleep(200)
+            n = n + 1
+        }
+    }
+    if app_lock_held(id) {
+        eprintln("machin-365: '" + id + "' did not stop — its lock is still held")
+        return 1
+    }
+    println("stopped " + id)
+    return code
+}
+
 // catalog --refresh pulls ${server}/catalog.json into the suite-home
 // snapshot, which then overrides the bundled catalog for catalog/install.
 func catalog_refresh() (code) {

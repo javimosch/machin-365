@@ -13,6 +13,7 @@ func print_usage() {
     println("  uninstall <id>                 remove an installed app (keeps data/<id>/)")
     println("  prune                         drop .desktop entries whose home/binary is gone")
     println("  run <id> [args...]            run an installed app")
+    println("  stop <id>                     stop a running app")
     println("  auth login --server URL --email E [--password P | --password-stdin] [--org SLUG]")
     println("  auth signup --server URL --email E [--password P | --password-stdin] [--name N] [--org SLUG]")
     println("  auth member add <org> <user> [--role owner|admin|member]   add a member to an org")
@@ -62,6 +63,7 @@ func cmd_usage(path) (s) {
     if path == "uninstall" { s = "usage: machin-365 uninstall <app-id>"  return }
     if path == "prune" { s = "usage: machin-365 prune"  return }
     if path == "run" { s = "usage: machin-365 run <app-id> [args...]"  return }
+    if path == "stop" { s = "usage: machin-365 stop <app-id>"  return }
     if path == "sync" { s = "usage: machin-365 sync [--collections a/b,c/d] [--watch [secs]]"  return }
     if path == "version" { s = "usage: machin-365 version"  return }
     if path == "update" { s = "usage: machin-365 update"  return }

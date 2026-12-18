@@ -74,6 +74,7 @@ func dispatch(a) (code) {
     if cmd == "uninstall" { return cmd_uninstall(a) }
     if cmd == "prune" { return cmd_prune(a) }
     if cmd == "run" { return cmd_run(a) }
+    if cmd == "stop" { return cmd_stop(a) }
     if cmd == "auth" {
         sub := ""
         if len(a) > 2 { sub = a[2] }
