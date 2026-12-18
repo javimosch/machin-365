@@ -28,19 +28,19 @@
    "name": "Chat",
    "kind": "desktop",
    "repo": "javimosch/machin-chat",
-   "version": "0.2.3",
+   "version": "0.3.0",
    "bin": "machin-chat",
-   "desc": "Live room chat over machin-rooms (ws://) - dogfoods the plain-websocket client path",
+   "desc": "Live room chat over machin-rooms (ws://) - agent-first send/listen CLI in the same binary",
    "assets": [
     {
      "platform": "linux-amd64",
-     "url": "https://github.com/javimosch/machin-chat/releases/download/v0.2.3/machin-chat-linux-amd64",
-     "sha256": "cc2d07fcf97eae2d46d4c272f6acbf491493acc8c2febc0312a95d89e58c0e2c"
+     "url": "https://github.com/javimosch/machin-chat/releases/download/v0.3.0/machin-chat-linux-amd64",
+     "sha256": "ef715dfa0e15e0146c4d4fd436e81cc68a67eccd5a426f67989ae46a3a7a7808"
     },
     {
      "platform": "linux-arm64",
-     "url": "https://github.com/javimosch/machin-chat/releases/download/v0.2.3/machin-chat-linux-arm64",
-     "sha256": "0c15a20a23a363c0b03aa3d09b824ee64dbe0228b539c4b52acbe2349cec8242"
+     "url": "https://github.com/javimosch/machin-chat/releases/download/v0.3.0/machin-chat-linux-arm64",
+     "sha256": "63a2ea55c83631a4158e235d19b52124a3e2c01e2ef47605d8b5e8868900863c"
     }
    ]
   },
