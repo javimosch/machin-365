@@ -49,19 +49,19 @@
    "name": "Sheets",
    "kind": "desktop",
    "repo": "javimosch/machin-sheets",
-   "version": "0.1.0",
+   "version": "0.2.0",
    "bin": "machin-sheets",
-   "desc": "Lists and budgets saved as Excel or CSV files - early version",
+   "desc": "Lists and budgets saved as Excel or CSV files - agent-first info/export/set CLI in the same binary - early version",
    "assets": [
     {
      "platform": "linux-amd64",
-     "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.1.0/machin-sheets-linux-amd64",
-     "sha256": "44cafc9188828df0a44eea73e8d5ebbcae09ebbe44e503b6ae629feca71f2ded"
+     "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.2.0/machin-sheets-linux-amd64",
+     "sha256": "bebdf5ba3360ff49d3550af30f03393b53754a150984450c4af937885ac4b1e6"
     },
     {
      "platform": "linux-arm64",
-     "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.1.0/machin-sheets-linux-arm64",
-     "sha256": "2a662fe175c4068e4e8ef0013a2a1b5e3144a80a6fca0829f9a4ca44eedf6eda"
+     "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.2.0/machin-sheets-linux-arm64",
+     "sha256": "b44566a701a38123c17c2238c7e2223ecf481655b4a6c71fec5522abe5461e63"
     }
    ]
   },
