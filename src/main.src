@@ -61,6 +61,8 @@ func dispatch(a) (code) {
     code = 0
     cmd := a[1]
     if cmd == "telemetry" { return cmd_telemetry(a) }
+    if cmd == "guide" { return cmd_guide(a) }
+    if cmd == "help-json" { return cmd_help_json() }
     if cmd == "init" {
         if has_help(a, 2) { println(cmd_usage("init"))  return code }
         if len(a) > 2 {
@@ -124,9 +126,18 @@ func dispatch(a) (code) {
     if cmd == "sync" { return cmd_sync(a) }
     if cmd == "version" {
         if has_help(a, 2) { println(cmd_usage("version"))  return code }
-        if len(a) > 2 {
-            usage_fail("unexpected argument '" + a[2] + "'", cmd_usage("version"))
-            return 2
+        json_out := false
+        i := 2
+        while i < len(a) {
+            if a[i] == "--json" { json_out = true } else {
+                usage_fail("unexpected argument '" + a[i] + "'", cmd_usage("version"))
+                return 2
+            }
+            i = i + 1
+        }
+        if json_out {
+            println("{\"ok\":true,\"name\":\"machin-365\",\"version\":" + json(cli_version()) + "}")
+            return code
         }
         println("machin-365 " + cli_version())
         return code
@@ -159,18 +170,16 @@ func dispatch(a) (code) {
             println(u)
             return code
         }
-        eprintln("machin-365: unknown command '" + path + "'")
-        print_usage()
-        return 2
+        return emit_typed_error(80, "invalid_arguments", "unknown command '" + path + "'", false,
+            "[\"machin-365 help\"]")
     }
     if cmd == "--help" || cmd == "-h" { print_usage()  return code }
     if cmd == "--version" || cmd == "-V" {
         println("machin-365 " + cli_version())
         return code
     }
-    eprintln("machin-365: unknown command '" + cmd + "'")
-    print_usage()
-    return 2
+    return emit_typed_error(80, "invalid_arguments", "unknown command '" + cmd + "'", false,
+        "[\"machin-365 help\",\"machin-365 help-json\"]")
 }
 
 func main() {

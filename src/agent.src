@@ -1,0 +1,121 @@
+// agent.src — the agent-first surface: embedded guide (cli-guide-spec),
+// machine-readable catalog (help-json), typed errors (cli-output-spec).
+// stdout carries data; errors are typed JSON on stderr with semantic exit
+// codes, so an agent can drive the suite without parsing prose.
+
+func emit_typed_error(code, etype, message, recoverable, suggestions) (rc) {
+    eprintln("{\"ok\":false,\"error\":{\"code\":" + str(code) +
+        ",\"type\":" + json(etype) + ",\"message\":" + json(message) +
+        ",\"recoverable\":" + json(recoverable) + ",\"suggestions\":" + suggestions + "}}")
+    rc = code
+    return
+}
+
+func guide_json() {
+    g := "{"
+    g = g + "\"machin-365\":\"the Machin app suite — local-first desktop and CLI apps with one place to install, run and sync them\","
+    g = g + "\"one_liner\":\"Install, run and sync machin apps (tasks, chat, sheets, notes). Local bkn storage, offline-first, syncs to a server when one is configured.\","
+    g = g + "\"version\":" + json(cli_version()) + ","
+    g = g + "\"model\":{"
+    g = g + "\"home\":\"suite state lives in $MACHIN_365_HOME (default ~/.local/share/machin-365): config.json, apps/<id>/bin, data/, run/<id>.lock, catalog.json snapshot\","
+    g = g + "\"catalog\":\"the app catalog is baked into the binary at build time; a downloaded snapshot in the suite home overrides it (catalog --refresh pulls ${server}/catalog.json)\","
+    g = g + "\"registry\":\"installed apps are recorded in the suite-home registry with version and binary path — install/uninstall maintain it, run reads it\","
+    g = g + "\"storage\":\"apps are offline-first: the local bkn (service *) is the data layer, each app with a SQLite fallback. sync replicates local bkn to the remote server from auth login\","
+    g = g + "\"run\":\"one copy of each app per suite home — run holds an flock at run/<id>.lock for the app's lifetime; stop terminates the app and waits for the lock to free\","
+    g = g + "\"output\":\"human-readable text on stdout by default; errors are typed JSON on stderr with semantic exit codes (cli-output-spec). guide/help-json are the machine surface\""
+    g = g + "},"
+    g = g + "\"loop\":[\"machin-365 init\",\"machin-365 catalog — see what exists\",\"machin-365 install <id>\",\"machin-365 run <id> / stop <id>\",\"machin-365 service install + start — local storage\",\"machin-365 auth login + sync — replication\"],"
+    g = g + "\"concepts\":{"
+    g = g + "\"bkn\":\"the storage server every app shares; install with service install, it must run before apps get the sync-capable backend\","
+    g = g + "\"kinds\":\"catalog apps are desktop (native window), cli (terminal/web-ui — opened by running the binary bare) or web. The launcher lists kinds it can meaningfully open\","
+    g = g + "\"collections\":\"sync replicates bkn collections namespace/name (e.g. m365/notes); config set sync_collections pins the list, otherwise auto\","
+    g = g + "\"tombstones\":\"deletes propagate through sync/tombstones records — a deleted note stays deleted on every replica\","
+    g = g + "\"telemetry\":\"anonymous usage counts are on by default; telemetry --off opts out, MACHIN_365_TELEMETRY=0 for one process\""
+    g = g + "},"
+    g = g + "\"commands\":{\"local\":["
+    g = g + "\"machin-365 init\",\"machin-365 catalog [--refresh]\",\"machin-365 install <id> [--bin PATH]\",\"machin-365 uninstall <id>\","
+    g = g + "\"machin-365 run <id> [args...]\",\"machin-365 stop <id>\",\"machin-365 prune\","
+    g = g + "\"machin-365 service install|start|stop|status|reset\",\"machin-365 sync [--collections a/b,c/d] [--watch [secs]]\","
+    g = g + "\"machin-365 auth login|signup|status|logout|member|orgs|org|switch-org|adopt-local\","
+    g = g + "\"machin-365 config [set sync_collections ...]\",\"machin-365 update\",\"machin-365 telemetry [--on|--off]\"],"
+    g = g + "\"meta\":[\"machin-365 guide [--human]\",\"machin-365 help-json\",\"machin-365 help [cmd]\",\"machin-365 version [--json]\"]},"
+    g = g + "\"examples\":["
+    g = g + "{\"goal\":\"install and open an app\",\"do\":[\"machin-365 install notes\",\"machin-365 run notes\"]},"
+    g = g + "{\"goal\":\"restart a stale app (e.g. after upgrade)\",\"do\":[\"machin-365 stop notes\",\"machin-365 run notes\"]},"
+    g = g + "{\"goal\":\"set up local storage and sync\",\"do\":[\"machin-365 service install\",\"machin-365 service start\",\"machin-365 auth login --server URL --email E --password-stdin\",\"machin-365 sync\"]},"
+    g = g + "{\"goal\":\"drive it as an agent\",\"do\":[\"machin-365 catalog   # tab-separated: id, name, kind, state, desc\",\"machin-365 run notes --help   # args after the id pass through to the app\"]},"
+    g = g + "{\"goal\":\"run a second isolated suite home\",\"do\":[\"MACHIN_365_HOME=/tmp/s2 MACHIN_365_BKN_PORT=17640 machin-365 init\"]}"
+    g = g + "],"
+    g = g + "\"gotchas\":["
+    g = g + "\"run passes everything after the app id to the app — machin-365 run notes --help is the app's help, not the suite's\","
+    g = g + "\"catalog is baked at build time: new apps appear for users at large on the next suite release, or right away with catalog --refresh against a server that hosts one\","
+    g = g + "\"run exits 199-mapped 'already running' when the app lock is held — use stop first, do not kill the lock file\","
+    g = g + "\"MACHIN_365_HOME with the default bkn port means two homes fight over one storage server — set MACHIN_365_BKN_PORT per extra home\","
+    g = g + "\"service reset wipes ALL local bkn data — it is the one truly destructive verb\""
+    g = g + "],"
+    g = g + "\"see_also\":[\"machin-365 help-json\",\"https://github.com/javimosch/machin-365\"]"
+    g = g + "}"
+    return g
+}
+
+func cmd_guide(a) (code) {
+    code = 0
+    human := false
+    i := 2
+    while i < len(a) {
+        if a[i] == "--human" || a[i] == "--text" { human = true }
+        i = i + 1
+    }
+    if human {
+        println("# machin-365 — guide")
+        println("")
+        println("Install, run and sync machin apps (tasks, chat, sheets, notes). Local bkn")
+        println("storage, offline-first, syncs to a server when one is configured.")
+        println("")
+        println("## Loop")
+        println("init → catalog → install <id> → run <id> — service install/start for storage,")
+        println("auth login + sync for replication. stop <id> terminates a running app.")
+        println("")
+        println("## Model")
+        println("Home: $MACHIN_365_HOME (default ~/.local/share/machin-365). The catalog is baked")
+        println("at build time, overridable by the suite-home snapshot (catalog --refresh). Apps are")
+        println("offline-first on the local bkn with SQLite fallback. run holds an flock per app —")
+        println("one copy per suite home; stop waits for the lock to free.")
+        println("")
+        println("## Gotchas")
+        println("- args after `run <id>` pass through to the app")
+        println("- new catalog apps reach users on the next suite release, or now via --refresh")
+        println("- extra suite homes need their own MACHIN_365_BKN_PORT")
+        println("- service reset wipes ALL local bkn data")
+        println("")
+        println("Full detail in JSON form: machin-365 guide")
+        return code
+    }
+    println(guide_json())
+    return code
+}
+
+func cmd_help_json() (code) {
+    code = 0
+    println("{\"version\":" + json(cli_version()) + ",\"output\":\"text\",\"commands\":{" +
+        "\"init\":{\"args\":[],\"auth\":false}," +
+        "\"catalog\":{\"args\":[],\"flags\":[\"--refresh\"],\"auth\":false}," +
+        "\"install\":{\"args\":[\"id\"],\"flags\":[\"--bin <path>\"],\"auth\":false}," +
+        "\"uninstall\":{\"args\":[\"id\"],\"auth\":false}," +
+        "\"prune\":{\"args\":[],\"auth\":false}," +
+        "\"run\":{\"args\":[\"id\",\"args...\"],\"auth\":false}," +
+        "\"stop\":{\"args\":[\"id\"],\"auth\":false}," +
+        "\"service\":{\"args\":[\"install|start|stop|status|reset\"],\"flags\":[\"--bin <path>\",\"--latest\",\"--yes\"],\"auth\":false}," +
+        "\"sync\":{\"args\":[],\"flags\":[\"--collections <a/b,c/d>\",\"--watch [secs]\"],\"auth\":true}," +
+        "\"auth\":{\"args\":[\"login|signup|status|logout|member|memberships|orgs|org|switch-org|adopt-local\"],\"auth\":true}," +
+        "\"config\":{\"args\":[],\"flags\":[\"set sync_collections <a/b,c/d>\"],\"auth\":false}," +
+        "\"update\":{\"args\":[],\"auth\":false}," +
+        "\"telemetry\":{\"args\":[],\"flags\":[\"--on\",\"--off\"],\"auth\":false}," +
+        "\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false}," +
+        "\"help-json\":{\"args\":[],\"auth\":false}," +
+        "\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}," +
+        "\"help\":{\"args\":[\"cmd\"],\"auth\":false}" +
+        "},\"exit_codes\":{\"0\":\"success\",\"1\":\"runtime failure\",\"2\":\"usage error (wrong flags/arguments)\",\"80\":\"unknown command\",\"199\":\"app already running (run lock held)\"}," +
+        "\"env\":[\"MACHIN_365_HOME\",\"MACHIN_365_CATALOG\",\"MACHIN_365_BKN_PORT\",\"MACHIN_365_TELEMETRY\",\"MACHIN_365_BIN\"]}")
+    exit(0)
+}

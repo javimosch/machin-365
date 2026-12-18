@@ -37,6 +37,8 @@ func print_usage() {
     println("  version                       print the suite version (also: --version, -V)")
     println("  update                        install the latest GitHub release over this binary")
     println("  telemetry [--on|--off]        anonymous usage-count status; --off opts out, --on re-enables")
+    println("  guide [--human]                 embedded mental model (JSON for agents)")
+    println("  help-json                       machine-readable command catalog")
     println("")
     println("env:")
     println("  MACHIN_365_HOME    suite home (default ~/.local/share/machin-365)")
@@ -68,6 +70,8 @@ func cmd_usage(path) (s) {
     if path == "version" { s = "usage: machin-365 version"  return }
     if path == "update" { s = "usage: machin-365 update"  return }
     if path == "telemetry" { s = "usage: machin-365 telemetry [--on|--off]"  return }
+    if path == "guide" { s = "usage: machin-365 guide [--human]"  return }
+    if path == "help-json" { s = "usage: machin-365 help-json"  return }
     if path == "config" { s = "usage: machin-365 config [set sync_collections a/b,c/d]"  return }
     if path == "config set" { s = "usage: machin-365 config set sync_collections a/b,c/d"  return }
     if path == "auth" { s = "usage: machin-365 auth <login|signup|member|memberships|orgs|org|switch-org|adopt-local|status|logout>"  return }
