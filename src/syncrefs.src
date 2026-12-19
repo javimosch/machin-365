@@ -4,7 +4,10 @@
 // GET /v1/collections on the LOCAL bkn only — probed twice, with the
 // confirmation rule in discover_refs — cross-checked against the
 // collections table of the suite-managed store read directly over
-// SQLite (local_coll_db_refs). The remote list is never unioned
+// SQLite (local_coll_db_refs). An explicit set still earns one local
+// probe per invocation: refs holding rows but absent from the set are
+// named in a hint, the symmetric counterpart of the remote-side
+// warning (#210). The remote list is never unioned
 // in: on a shared multi-tenant server it enumerates every collection
 // the token can read — foreign tenants' included — and syncing those
 // replicates other users' data locally, then fails every pass on
@@ -230,6 +233,68 @@ func print_empty_sync_hint() {
     println("      or: machin-365 config set sync_collections ns/coll,ns/coll2")
 }
 
+// local_refs_outside_set is the configured-set counterpart of the
+// remote-side "absent locally" count (#210): once --collections or
+// sync_collections pins the sync set, discovery returns early and a
+// local collection created afterwards (a newly installed app) sits
+// outside the set forever with no signal. One cheap local probe per
+// invocation names the refs holding rows (count > 0) that are not in
+// the set; sync/tombstones is excluded — it syncs unconditionally.
+// When the store's collections table is readable the probe answer is
+// cross-checked against it so a phantom probe ref cannot reach the
+// suggested config set (#109).
+func local_refs_outside_set(set) (miss) {
+    miss = []string{}
+    lr, lcnt, _, _, lok, _ := coll_probe(sync_local, sync_local_tok)
+    if !lok { return }
+    drefs, dok := local_coll_db_refs()
+    i := 0
+    while i < len(lr) {
+        r := lr[i]
+        if r != sync_tomb_coll && !has_ref(set, r) && lcnt[r] > 0 &&
+            (!dok || has_ref(drefs, r)) {
+            miss = append(miss, r)
+        }
+        i = i + 1
+    }
+    return
+}
+
+// warn_local_outside_set prints the #210 hint for the refs
+// local_refs_outside_set found: a naming line capped like the
+// remote-side hint, then a ready-to-run config set carrying the whole
+// merged set — sync_collections replaces, it does not append, so the
+// suggestion must name every ref that should keep syncing.
+func warn_local_outside_set(set) {
+    miss := local_refs_outside_set(set)
+    if len(miss) == 0 { return }
+    show := []string{}
+    i := 0
+    while i < len(miss) && i < 8 {
+        show = append(show, miss[i])
+        i = i + 1
+    }
+    names := join_strs(show, ", ")
+    if len(miss) > 8 {
+        names = names + " (+" + str(len(miss) - 8) + " more)"
+    }
+    perr("machin-365: sync: local lists " + str(len(miss)) +
+        " collection(s) outside the sync set — not synced: " + names)
+    merged := []string{}
+    i = 0
+    while i < len(set) {
+        merged = append(merged, set[i])
+        i = i + 1
+    }
+    i = 0
+    while i < len(miss) {
+        merged = append(merged, miss[i])
+        i = i + 1
+    }
+    perr("machin-365: sync: opt in via config set sync_collections " +
+        refs_to_csv(merged))
+}
+
 // discover_refs returns the sync set plus whether it was auto-discovered
 // (true) rather than named explicitly — discovered refs get fail-soft
 // treatment on remote write-denial in sync.src (#107).
@@ -237,9 +302,17 @@ func discover_refs(coll_arg) (refs, discovered) {
     refs = []string{}
     discovered = false
     sync_remote_mine = []string{}
-    if coll_arg != "" { return parse_coll_list(coll_arg), false }
+    if coll_arg != "" {
+        refs = parse_coll_list(coll_arg)
+        warn_local_outside_set(refs)
+        return refs, false
+    }
     c := load_config()
-    if c.sync_collections != "" { return parse_coll_list(c.sync_collections), false }
+    if c.sync_collections != "" {
+        refs = parse_coll_list(c.sync_collections)
+        warn_local_outside_set(refs)
+        return refs, false
+    }
     discovered = true
     // Probe the LOCAL bkn twice. The discovered set drives the whole
     // pass (sync, remote provisioning, and --collections persistence),
