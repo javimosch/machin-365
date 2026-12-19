@@ -436,11 +436,20 @@ func default_org_slug(email) {
 // exists"); org "" falls back to the <slug>/<org> placeholders.
 // member_hint adds the admin-invite line — only when the org in play
 // exists server-side, since member add needs a real org to join.
-func auth_signup_recovery(email, org, lead, member_hint) {
+// org_taken means org create just 409'd on this slug: echoing it back as
+// the self-serve fix would fail the same way (#209), so the line points
+// at a fresh slug instead.
+func auth_signup_recovery(email, org, lead, member_hint, org_taken) {
     slug := "<slug>"
     if org != "" { slug = org }
-    eprintln("machin-365: " + lead + " — 'auth login' signs in," +
-        " then 'auth org create " + slug + "' gives it an org")
+    if org_taken {
+        eprintln("machin-365: " + lead + " — 'auth login' signs in," +
+            " then 'auth org create <new-slug>' gives it an org" +
+            " ('" + slug + "' is taken — pick a different slug)")
+    } else {
+        eprintln("machin-365: " + lead + " — 'auth login' signs in," +
+            " then 'auth org create " + slug + "' gives it an org")
+    }
     if member_hint {
         join := "<org>"
         if org != "" { join = org }
@@ -495,7 +504,7 @@ func cmd_auth_signup(a) (code) {
         // bare 409 leaves 'auth login' undiscoverable.
         if st == 409 || contains(note, "already exists") {
             auth_signup_recovery(email, org,
-                "an account for " + email + " already exists", true)
+                "an account for " + email + " already exists", true, false)
         }
         return 1
     }
@@ -522,10 +531,12 @@ func cmd_auth_signup(a) (code) {
         // though nothing was stored. Say so, and point at the way in:
         // shared with register's 409 so both dead ends tell the same
         // story. The member-add hint only prints when the slug is taken —
-        // the org has to exist for an admin to add anyone to it.
+        // the org has to exist for an admin to add anyone to it — and the
+        // same condition means the slug cannot be echoed back as the
+        // org-create fix: it is the one that just failed (#209).
+        taken := contains(note, "already exists")
         auth_signup_recovery(email, org,
-            "account " + email + " was registered",
-            contains(note, "already exists"))
+            "account " + email + " was registered", taken, taken)
         return 1
     }
 
