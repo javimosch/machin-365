@@ -2,7 +2,7 @@
 
 - [ ] Named user + tasks — drafted in BRIEF.md, **assumed**, owner has not confirmed
 - [x] Sample files — `machin-sign/test/fixtures/` (office PDF from LibreOffice, hand-built 3-page), no private data; survival rules in the fixture README
-- [ ] Mockups approved by the owner — **not started**, blocks app code per the rules
+- [x] Mockups approved by the owner 2026-12-21 — `mockups/` contact sheet (empty, signing, pad, error, verify)
 - [x] Will-not-do list — in BRIEF.md
 - [x] THE critical toolkit spike: PDF write engine — DONE 2026-12-21 (`machin-sign/spike/`):
       incremental-update stamping works on real office PDFs, verified in poppler + pdfium,
