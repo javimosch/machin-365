@@ -191,15 +191,21 @@ exit 2 and never persisted, and the list is only saved after a pass
 completes without call failures.
 With no configured set, sync probes `GET /v1/collections` on the local bkn —
 collections that exist only on the remote are not auto-synced (on a
-shared server the remote list includes other tenants' collections), so
-add them explicitly via `--collections` or `config set sync_collections`.
-The remote probe's per-collection `count` is scoped to rows the caller's
-token can read — but readability is not ownership (a public-read
-collection counts for every tenant), so sync also fetches one row per
-candidate and only names collections whose rows carry the caller's
-org/owner stamp (`m365/tasks(2), …`). When the local store discovered
-nothing at all (new device, post-`service reset`), it prints a
-ready-to-run `--collections` hint naming them. And if a synced
+shared server the remote list includes other tenants' collections).
+The exception is collections that verifiably belong to the caller:
+the remote probe's per-collection `count` is scoped to rows the token
+can read, but readability is not ownership (a public-read collection
+counts for every tenant), so sync fetches sample rows per candidate
+and auto-adopts a remote-only collection into the sync set only when
+EVERY sampled row carries the caller's org/owner stamp — joining an
+org or signing in on a second device then just works (`auto-adopted N
+remote collection(s) probably yours: m365/tasks(2), …`). The adoption
+is re-evaluated each pass and never written to `sync_collections`.
+Candidates that pass the single-row check but not the all-rows one —
+and every other remote-only collection — still need an explicit
+`--collections` or `config set sync_collections`; when the local store
+discovered nothing at all (new device, post-`service reset`), sync
+prints a ready-to-run hint naming the probably-yours remainder. And if a synced
 collection turns out read-only on the remote (public read,
 admin-only writes — discovered refs included), pull-echo push-backs —
 a pulled doc re-stamped `_mtime` — are skipped instead of failing

@@ -12,13 +12,15 @@
 // the token can read — foreign tenants' included — and syncing those
 // replicates other users' data locally, then fails every pass on
 // write-back 403s (#107). Collections that exist only on the remote
-// opt in explicitly via --collections or sync_collections; one remote
-// probe per pass still counts them — and names the ones whose rows
-// carry the caller's tenancy stamp, so an empty local store (new
-// device, post-reset) is not a dead end (#194, tightened in #196: the
-// count proves readability, not ownership — public-read collections
-// count for every token, so a count>0 ref is only "probably yours"
-// once one of its rows verifies against the caller's org/owner claim).
+// opt in explicitly via --collections or sync_collections — except the
+// ones whose rows verifiably carry the caller's tenancy stamp, which
+// are auto-adopted into the discovered set (#214): joining an org or
+// signing in on a second device must not be a dead end. One remote
+// probe per pass still counts the rest — and names the probably-yours
+// ones for a manual opt-in (#194, tightened in #196: the count proves
+// readability, not ownership — public-read collections count for every
+// token, so a count>0 ref is only "probably yours" once a fetched row
+// verifies against the caller's org/owner claim).
 // coll_arg is the already-parsed --collections/--coll value ("" = flag absent).
 // parse_coll_list and the ref validators (ref_ok/seg_ok) live in colls.src.
 
@@ -28,11 +30,12 @@
 // is invisible to the token (#119).
 var sync_orgless_block = false
 
-// Remote-only refs that passed the "probably yours" check — readable
+// Remote-only refs that looked like the caller's own — readable
 // count>0 AND a fetched row carrying the caller's tenancy stamp
-// (remote_row_mine, #196) — the set discover_refs computes for its
-// warning (#194). cmd_sync reuses it for a concrete --collections hint
-// when the local store discovered nothing at all.
+// (remote_row_mine, #196) — but failed the all-rows check auto-adoption
+// requires (#214), so they still need the manual --collections hint.
+// cmd_sync reuses it for a concrete hint when the local store
+// discovered nothing at all.
 var sync_remote_mine = []string{}
 
 // coll_probe parses one side's /v1/collections answer into validated refs:
@@ -199,6 +202,41 @@ func remote_row_mine(ref) {
     return len(fp_stamp_paths(r)) > 0
 }
 
+// Sample size for the auto-adoption ownership check below: every
+// fetched row must carry the caller's stamp, so the bound trades
+// verification coverage against the cost of re-checking a ref that
+// never gets adopted (the check reruns each pass for those).
+var remote_adopt_rows = 16
+
+// remote_rows_all_mine is the stricter gate auto-adoption uses (#214).
+// remote_row_mine's single limit=1 row is a fine heuristic for the
+// "probably yours" hint, but a ref joining the discovered set gets its
+// rows pulled and its local writes pushed every pass — one stamped row
+// must not pull a shared collection's foreign rows into the local store
+// (the #107 leak at row level). Require EVERY fetched row to carry the
+// caller's tenancy stamp: org- and owner-scoped collections stamp every
+// row the token can read, while a public/shared collection's unstamped
+// or foreign-stamped rows drop the ref back to the manual opt-in hint.
+// The sample is a prefix — a huge mixed collection could still slip —
+// the same residual risk the hint already prices in; adoption is
+// effectively one-time because a pulled ref joins the local set.
+func remote_rows_all_mine(ref) {
+    st, body, err := api_get(sync_remote, sync_remote_tok,
+        "/v1/store/" + ref + "?limit=" + str(remote_adopt_rows))
+    if err != "" || st != 200 { return false }
+    fp_claims() // fp_stamp_paths reads the cached claims, not the token
+    n := 0
+    i := 0
+    while true {
+        r, e := json_get(body, ".records[" + str(i) + "]")
+        if e != "" { break }
+        if len(fp_stamp_paths(r)) == 0 { return false }
+        n = n + 1
+        i = i + 1
+    }
+    return n > 0
+}
+
 // join_refs_hint renders a --collections hint capped at 8 refs, the
 // same bound the caller-visible diagnostic line uses, so a long remote
 // list cannot flood the opt-in command (#196).
@@ -211,6 +249,21 @@ func join_refs_hint(refs) (s) {
     }
     s = join_strs(show, ",")
     if len(refs) > 8 { s = s + " (+" + str(len(refs) - 8) + " more)" }
+    return s
+}
+
+// join_lbls_hint renders "ref(count), ref(count), ..." capped at 8 —
+// the counted-label form the remote-only diagnostics share, so the
+// auto-adopted and still-hinted lines cannot flood either (#214).
+func join_lbls_hint(lbls) (s) {
+    show := []string{}
+    i := 0
+    while i < len(lbls) && i < 8 {
+        show = append(show, lbls[i])
+        i = i + 1
+    }
+    s = join_strs(show, ", ")
+    if len(lbls) > 8 { s = s + " (+" + str(len(lbls) - 8) + " more)" }
     return s
 }
 
@@ -367,37 +420,54 @@ func discover_refs(coll_arg) (refs, discovered) {
         // both probes failed — report the latest failure
         warn_local_discovery(st2, e2)
     }
-    // Remote-only collections are NOT auto-synced — on a shared server
-    // most of them belong to other tenants (#107). One probe per
-    // process still tells the user they exist and how to opt in. The
-    // per-collection count is scoped to rows the caller's token can
-    // read, but readability is not ownership: a public-read collection
-    // counts for every tenant (#196), so count>0 only earns a row
-    // fetch — remote_row_mine requires the row to carry the caller's
-    // tenancy stamp before the ref is named as probably theirs (#194).
-    // A failed remote probe only costs the count — it feeds nothing
-    // else.
+    // Remote-only collections are NOT auto-synced wholesale — on a
+    // shared server most of them belong to other tenants (#107). One
+    // probe per process still counts them. The per-collection count is
+    // scoped to rows the caller's token can read, but readability is
+    // not ownership: a public-read collection counts for every tenant
+    // (#196), so count>0 only earns a row fetch — remote_row_mine
+    // requires a fetched row to carry the caller's tenancy stamp before
+    // the ref is named probably theirs (#194), and
+    // remote_rows_all_mine must then verify EVERY sampled row before
+    // the ref joins the discovered set — org joiners and second devices
+    // get their data without a manual opt-in, while a shared
+    // collection's mixed rows stay a hint (#214). A failed remote probe
+    // only costs the count — it feeds nothing else.
     rr, rcnt, _, _, rok, _ := coll_probe(sync_remote, sync_remote_tok)
     extra := 0
-    mine := []string{}
+    hinted := []string{}
+    adopted := []string{}
     lbls := []string{}
+    albls := []string{}
     if rok {
         i := 0
         while i < len(rr) {
             r := rr[i]
             // sync/tombstones syncs unconditionally — it is not "absent"
             if r != sync_tomb_coll && !has_ref(refs, r) {
-                extra = extra + 1
                 n := rcnt[r]
+                adopt := false
                 if n > 0 && remote_row_mine(r) {
-                    mine = append(mine, r)
-                    lbls = append(lbls, r + "(" + str(n) + ")")
+                    if remote_rows_all_mine(r) {
+                        adopt = true
+                        adopted = append(adopted, r)
+                        albls = append(albls, r + "(" + str(n) + ")")
+                    } else {
+                        hinted = append(hinted, r)
+                        lbls = append(lbls, r + "(" + str(n) + ")")
+                    }
                 }
+                if !adopt { extra = extra + 1 }
             }
             i = i + 1
         }
     }
-    sync_remote_mine = mine
+    sync_remote_mine = hinted
+    a := 0
+    while a < len(adopted) {
+        refs = append(refs, adopted[a])
+        a = a + 1
+    }
     if dropped > 0 {
         perr("machin-365: discovery dropped " + str(dropped) +
             " malformed collection ref(s)")
@@ -406,27 +476,22 @@ func discover_refs(coll_arg) (refs, discovered) {
         perr("machin-365: discovery ignored " + str(unconfirmed) +
             " unconfirmed collection ref(s)")
     }
+    if len(adopted) > 0 {
+        perr("machin-365: sync: auto-adopted " + str(len(adopted)) +
+            " remote collection(s) probably yours: " +
+            join_lbls_hint(albls))
+    }
     if extra > 0 {
         perr("machin-365: sync: remote lists " + str(extra) +
             " collection(s) absent locally — not auto-synced;" +
             " add yours via sync --collections or config set sync_collections")
-        if len(mine) > 0 {
+        if len(lbls) > 0 {
             // name the caller-visible ones, capped so a long list
             // cannot flood the diagnostic
-            show := []string{}
-            i := 0
-            while i < len(lbls) && i < 8 {
-                show = append(show, lbls[i])
-                i = i + 1
-            }
-            line := join_strs(show, ", ")
-            if len(lbls) > 8 {
-                line = line + " (+" + str(len(lbls) - 8) + " more)"
-            }
             perr("machin-365: sync: remote collections probably" +
-                " yours: " + line)
+                " yours: " + join_lbls_hint(lbls))
             perr("machin-365: sync: opt in via --collections " +
-                join_refs_hint(mine))
+                join_refs_hint(hinted))
         }
     }
     return refs, discovered
