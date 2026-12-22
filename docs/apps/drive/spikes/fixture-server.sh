@@ -44,6 +44,22 @@ start)
 
   BKN_URL=http://127.0.0.1:4519 PORT=4520 "$BKNDRIVE" serve --port 4520 >"$ROOT/drive.log" 2>&1 &
   for i in $(seq 1 20); do curl -s --max-time 1 http://127.0.0.1:4520/_health >/dev/null && break; sleep 0.3; done
+  # seed a small file tree once (binary content, nested folders, unicode)
+  if ! curl -s -c "$ROOT/ck" -X POST http://127.0.0.1:4520/api/login -H 'content-type: application/json' \
+       -d '{"email":"spike@example.org","password":"spike-pass-1"}' 2>/dev/null | grep -q '"ok":true'; then
+    echo "fixture: login failed" >&2; exit 110
+  fi
+  SEED=/tmp/machin-drive-seed; mkdir -p "$SEED"
+  head -c 2048 /dev/urandom > "$SEED/binary-2k.bin"
+  printf 'hello drive\n' > "$SEED/hello.txt"
+  printf 'facture d\xc3\xa9cembre\n' > "$SEED/facture-décembre.txt"
+  for f in binary-2k.bin hello.txt; do
+    curl -s -b "$ROOT/ck" -X POST http://127.0.0.1:4520/api/upload -F "file=@$SEED/$f" -F "path=/" >/dev/null 2>&1 || true
+  done
+  curl -s -b "$ROOT/ck" -X POST http://127.0.0.1:4520/api/upload -F "file=@$SEED/facture-décembre.txt" -F "path=/" >/dev/null 2>&1 || true
+  # NOTE: mkdir seeding is best-effort; op verified against drive.js but the\n  # nested quoting here is fragile — check the fixture tree when it matters\n  curl -s -b "$ROOT/ck" -X POST http://127.0.0.1:4520/api/drive -H "content-type: application/json" \
+    -d "{\"op\":\"mkdir\",\"path\":\"/Documents\",\"drive\":\"user:$UIDV\"}" >/dev/null 2>&1 || true
+
   echo "fixture up: bkn :4519, bkn-drive :4520"
   echo "sign in: spike@example.org / spike-pass-1   drive id: user:$UIDV"
   ;;

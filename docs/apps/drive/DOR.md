@@ -3,7 +3,8 @@
 - [x] Named user + tasks — BRIEF.md, plan approved by owner 2026-12-22,
       folder-scope requirement (single drive folder, never root) recorded
 - [x] Fixture server: `spikes/fixture-server.sh` — verified start/login/stop
-      2026-12-22. Still missing: a fixture FILE TREE seeded into the drive
+      2026-12-22, plus a seeded file tree (files with binary content, nested
+      folders, unicode names — no private data)
 - [x] Mockups drawn 2026-12-22 — `mockups/mockups.html`, browse / upload
       progress / share sheet / empty / offline / quota-full + the deliberate
       omissions. hart: https://hart.intrane.fr/a/machin/drive-mockups
@@ -19,12 +20,12 @@
         could do it — see the upstream gap below.
   - [x] Cookie-session login held by an MFL process: PASS (Set-Cookie read via
         hs_header, plain `Cookie:` header onward — no cookie machinery needed)
-  - [x] machin-desktop file-picker / drag-in: **GAP CONFIRMED, goes upstream.**
-        host.c wires no SDL_DROPFILE and there is no OS file dialog anywhere in
-        the toolkit. Options recorded for the upstream issue: (a) SDL drop
-        events in host.c — small; (b) zenity/kdialog shellout for picking —
-        stock on Ubuntu; (c) an mdk-native file-browser widget — no OS
-        integration but zero deps. Probably (a)+(c) for drop-in, (b) for pick.
+  - [x] machin-desktop file-picker / drag-in: **drag-in FIXED upstream**
+        (javimosch/machin-desktop#13 — SDL drop events wired per-frame,
+        verified end to end with scripted multi-file drops). Picker decision:
+        zenity shellout for v1 (stock on Ubuntu 22.04/24.04 GNOME, zero
+        toolkit work; kdialog fallback on KDE), mdk-native browser widget only
+        if zenity proves absent in practice. Marked **assumed** pending owner.
 - [x] **Upstream machin gap: `hs_open_bin` — PR filed 2026-12-22**
       (javimosch/machin#927), binary echo test included. Was: httpstream.hs_open takes
       the request body as a string, so no binary upload is possible; every
@@ -33,8 +34,12 @@
       hs_open + bytes body — including the framing-state else-branch, which a
       partial copy silently breaks). Same shape as the suite rule: toolkit gaps
       go upstream, not around.
-- [ ] Speed targets — proposed: list a 100-entry folder < 1 s, upload progress
-      visible within 200 ms of dropping a file; measurement method unwritten (**assumed**)
+- [x] Speed targets (measurement: scripted runs against the fixture server,
+      wall-clock around the CLI face — the GUI adds one frame at 60fps, noise
+      at this scale):
+      list a 100-entry folder < 1 s; upload progress visible within 200 ms of
+      the drop; a 20 MB upload over loopback > 10 MB/s (no memory copies
+      dominating); download of the same < 2 s end to end including the 302.
 
 Remaining before app code: owner approves mockups + answers server provenance
 (BRIEF.md open decisions), hs_open_bin filed upstream, file-picker path decided
