@@ -1,18 +1,22 @@
 // discovery_mine_test.src — regression test for issue #194, tightened
-// by #196: bare sync on an empty local store must name the remote
-// collections that are probably the caller's own. /v1/collections scopes
-// each collection's count to rows the token's READ access covers — and
-// a public-read collection counts for every tenant — so count>0 alone
-// cannot mean "yours" (#196). discover_refs therefore fetches one row
-// per count>0 candidate and requires it to carry the caller's tenancy
-// stamp (org == the token's org claim, or an owner-ish field == its sub
-// claim — the fp_stamp_paths signature): org-scoped rows verify,
-// unstamped and foreign-stamped rows drop out. discover_refs keeps the
-// conservative no-auto-sync rule (#107); sync_remote_mine feeds the
-// warning and the empty-store --collections hint.
+// by #196 and extended by #214: bare sync on an empty local store must
+// name the remote collections that are probably the caller's own, and
+// auto-adopt the ones every sampled row proves are. /v1/collections
+// scopes each collection's count to rows the token's READ access
+// covers — and a public-read collection counts for every tenant — so
+// count>0 alone cannot mean "yours" (#196). discover_refs therefore
+// fetches one row per count>0 candidate and requires it to carry the
+// caller's tenancy stamp (org == the token's org claim, or an
+// owner-ish field == its sub claim — the fp_stamp_paths signature):
+// org-scoped rows verify, unstamped and foreign-stamped rows drop out.
+// A probably-yours ref is then auto-adopted into the discovered set
+// only when EVERY sampled row carries the stamp (remote_rows_all_mine)
+// — a mixed collection stays a manual hint (#214). sync_remote_mine
+// keeps the not-adopted probably-yours set for the warning and the
+// empty-store --collections hint.
 //
 // Two in-process fake bkn servers answering GET /v1/collections and
-// GET /v1/store/<ref>?limit=1. Run via test/run.sh.
+// GET /v1/store/<ref>?limit=N. Run via test/run.sh.
 
 // unsigned JWT-shaped token: header.payload.sig with
 // payload {"org":"demo","sub":"U1"} — jwt_claim reads the payload
@@ -105,9 +109,10 @@ func main() {
         "{\"ref\":\"sync/tombstones\",\"count\":0}]}"
     // remote-only refs absent from the local set: m365/empty(0),
     // m365/nocount(no count field), m365/notes(1), m365/public(1),
-    // m365/tasks(2), m365/owned(1), other/tenant(0) -> extra 7.
-    // m365/local is already local; sync/tombstones is infrastructure.
-    remote_body := "{\"ok\":true,\"count\":9,\"collections\":[" +
+    // m365/tasks(2), m365/owned(1), m365/mixed(2), other/tenant(0)
+    // -> extra 8. m365/local is already local; sync/tombstones is
+    // infrastructure.
+    remote_body := "{\"ok\":true,\"count\":10,\"collections\":[" +
         "{\"ref\":\"m365/empty\",\"count\":0}," +
         "{\"ref\":\"m365/local\",\"count\":5}," +
         "{\"ref\":\"m365/nocount\"}," +
@@ -115,17 +120,24 @@ func main() {
         "{\"ref\":\"m365/public\",\"count\":1}," +
         "{\"ref\":\"m365/tasks\",\"count\":2}," +
         "{\"ref\":\"m365/owned\",\"count\":1}," +
+        "{\"ref\":\"m365/mixed\",\"count\":2}," +
         "{\"ref\":\"other/tenant\",\"count\":0}," +
         "{\"ref\":\"sync/tombstones\",\"count\":9}]}"
-    // The row each count>0 candidate serves on limit=1: tasks and owned
-    // carry the caller's claims (org "demo", owner_id "U1"), notes has
-    // no stamp at all and public carries a FOREIGN org — the two shapes
-    // a public-read collection produces for a stranger's token (#196).
+    // The rows each count>0 candidate serves: tasks and owned carry the
+    // caller's claims on EVERY row (org "demo", owner_id "U1"), notes
+    // has no stamp at all, public carries a FOREIGN org, and mixed
+    // serves a stamped first row beside an unstamped second — the four
+    // shapes a public-read collection produces for a stranger's token
+    // (#196), plus the mixed case auto-adoption must reject (#214).
+    // docs values are comma-separated record JSON; the fake wraps them
+    // in records:[...] regardless of the limit= parameter.
     remote_docs := make(map[string]string)
     remote_docs["m365/tasks"] = "{\"id\":\"t1\",\"org\":\"demo\",\"title\":\"ship\"}"
     remote_docs["m365/owned"] = "{\"id\":\"o1\",\"owner_id\":\"U1\",\"title\":\"mine\"}"
     remote_docs["m365/notes"] = "{\"id\":\"n1\",\"body\":\"unstamped\"}"
     remote_docs["m365/public"] = "{\"id\":\"p1\",\"org\":\"other\",\"body\":\"foreign\"}"
+    remote_docs["m365/mixed"] = "{\"id\":\"x1\",\"org\":\"demo\",\"title\":\"mine\"}," +
+        "{\"id\":\"x2\",\"body\":\"unstamped\"}"
     local_docs := make(map[string]string)
     go fake_coll_srv(18997, ready, local_body, local_docs)
     go fake_coll_srv(18998, ready, remote_body, remote_docs)
@@ -149,15 +161,35 @@ func main() {
     assert(discovered, "empty config -> auto-discovery")
     assert(has_ref(refs, "m365/local"), "local collection discovered")
     assert(has_ref(refs, "sync/tombstones"), "local tombstones discovered")
-    assert(!has_ref(refs, "m365/tasks"),
-        "remote-only ref stays out of the sync set (#107)")
+    // remote-only refs whose EVERY sampled row carries the caller's
+    // stamp are auto-adopted into the discovered set (#214)
+    assert(has_ref(refs, "m365/tasks"),
+        "all-stamped org ref auto-adopted (#214)")
+    assert(has_ref(refs, "m365/owned"),
+        "all-stamped owner ref auto-adopted (#214)")
+    assert(!has_ref(refs, "m365/mixed"),
+        "mixed-stamp ref stays out — hinted, not adopted (#214)")
+    assert(!has_ref(refs, "m365/notes"),
+        "unstamped remote ref stays out (#107/#196)")
+    assert(!has_ref(refs, "m365/public"),
+        "foreign-stamped remote ref stays out (#196)")
+    assert(!has_ref(refs, "m365/empty"),
+        "zero-count remote ref stays out")
+    assert(!has_ref(refs, "m365/nocount"),
+        "missing-count remote ref stays out")
+    assert(!has_ref(refs, "other/tenant"),
+        "foreign-looking ref stays out")
 
-    // only remote-only refs whose row carries the caller's stamp are
-    // named — count>0 alone is readability, not ownership (#196)
-    assert_eq_int(len(sync_remote_mine), 2,
-        "only stamp-verified remote refs named")
-    assert(has_ref(sync_remote_mine, "m365/tasks"), "org-stamped m365/tasks named")
-    assert(has_ref(sync_remote_mine, "m365/owned"), "owner-stamped m365/owned named")
+    // only probably-yours refs that FAILED the all-rows check remain
+    // hintable — adopted refs need no manual opt-in (#214)
+    assert_eq_int(len(sync_remote_mine), 1,
+        "only the mixed-stamp ref still needs a hint")
+    assert(has_ref(sync_remote_mine, "m365/mixed"),
+        "mixed-stamp ref named for manual opt-in")
+    assert(!has_ref(sync_remote_mine, "m365/tasks"),
+        "adopted ref leaves the hint set")
+    assert(!has_ref(sync_remote_mine, "m365/owned"),
+        "adopted ref leaves the hint set")
     assert(!has_ref(sync_remote_mine, "m365/notes"),
         "unstamped public-read ref not named (#196)")
     assert(!has_ref(sync_remote_mine, "m365/public"),
