@@ -2,15 +2,12 @@
 
 - [x] Named user + tasks — BRIEF.md, plan approved by owner 2026-12-22,
       folder-scope requirement (single drive folder, never root) recorded
-- [ ] Sample files — not yet collected; need a throwaway bkn-drive server with
-      a fixture tree, no private data. NOTE: the spike instance at
-      /tmp/spike-drive (bkn on :4519, bkn-drive on :4520, user
-      spike@example.org) is a working recipe — promote it into a repeatable
-      fixture script
+- [x] Fixture server: `spikes/fixture-server.sh` — verified start/login/stop
+      2026-12-22. Still missing: a fixture FILE TREE seeded into the drive
 - [x] Mockups drawn 2026-12-22 — `mockups/mockups.html`, browse / upload
       progress / share sheet / empty / offline / quota-full + the deliberate
       omissions. hart: https://hart.intrane.fr/a/machin/drive-mockups
-      **awaiting owner approval** — the sign-in moment is deliberately absent
+      **APPROVED by owner 2026-12-22** — the sign-in moment is deliberately absent
       pending the server-provenance answer
 - [x] Will-not-do list — in BRIEF.md
 - Toolkit spikes (all three run 2026-12-22):
@@ -28,7 +25,8 @@
         events in host.c — small; (b) zenity/kdialog shellout for picking —
         stock on Ubuntu; (c) an mdk-native file-browser widget — no OS
         integration but zero deps. Probably (a)+(c) for drop-in, (b) for pick.
-- [ ] **Upstream machin gap to file: `hs_open_bin`.** httpstream.hs_open takes
+- [x] **Upstream machin gap: `hs_open_bin` — PR filed 2026-12-22**
+      (javimosch/machin#927), binary echo test included. Was: httpstream.hs_open takes
       the request body as a string, so no binary upload is possible; every
       layer beneath it is already bytes-based (hs_write_bytes). The spike
       carries a working copy of the one-function patch (spike.src, verbatim
