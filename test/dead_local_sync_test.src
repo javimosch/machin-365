@@ -1,0 +1,31 @@
+// dead_local_sync_test.src — regression test for issue #213: a one-shot
+// `sync` against a stopped local bkn must fail fast with the single
+// "local bkn not running" error — before collection discovery runs —
+// not print "discovering from bkn.db" for refs the pass would never
+// use and then abort. cmd_sync probes local_alive() up front (one-shot
+// only; --watch keeps discovery so a watch started against a stopped
+// service can still learn refs from bkn.db for later passes).
+//
+// No fake servers needed: the configured local port is a dead loopback
+// port, so local_alive() fails on connect before any discovery work.
+// Run via test/run.sh.
+
+func main() {
+    // run.sh shares one MACHIN_365_HOME across test files — pin a config
+    // whose endpoints are all dead. The remote values only need to be
+    // non-empty to pass cmd_sync's configured checks; the pass never
+    // reaches them because the local liveness gate fires first.
+    c := load_config()
+    c.server = "http://127.0.0.1:9"
+    c.token = "t"
+    c.local_port = 9
+    c.local_token = "t"
+    c.sync_collections = ""
+    assert(save_config(c) == 0, "write dead-endpoint config")
+
+    code := cmd_sync([]string{"machin-365", "sync"})
+    assert_eq_int(code, 1, "dead local -> sync exits 1")
+    assert(sync_local_dead, "dead-local flag set for the pass")
+
+    test_summary()
+}

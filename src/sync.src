@@ -387,11 +387,7 @@ func sync_pass_once(refs) {
     sync_push_peer = ""
     sync_scope_cache = make(map[string]string)
     if !local_alive() {
-        if !sync_local_dead {
-            perr("machin-365: local bkn not running at " + sync_local +
-                " — run: service start")
-            sync_local_dead = true
-        }
+        local_dead_note()
         return
     }
     sync_local_dead = false
@@ -466,6 +462,18 @@ func cmd_sync(a) (code) {
     }
     if sync_local == "" || sync_local_tok == "" {
         eprintln("machin-365: no local bkn — run: service install && service start")
+        return 1
+    }
+
+    // A one-shot pass aborts in sync_pass_once when the local bkn is
+    // dead — probe once before discovery so a stopped service fails
+    // fast with the single actionable error, instead of discovery
+    // noise ("discovering from bkn.db") for refs the pass would never
+    // use (#213). --watch is exempt: its passes retry, and the bkn.db
+    // fallback is what lets a watch started against a stopped service
+    // still learn its refs.
+    if watch == 0 && !local_alive() {
+        local_dead_note()
         return 1
     }
 

@@ -378,12 +378,26 @@ func api_delete(base, tok, ref, id, side) {
     return ok
 }
 
-// One transport-level probe of the local endpoint per pass. A connect
-// failure means nothing is listening — say so once instead of reporting a
-// wall of per-call "connect" errors. Any HTTP status counts as alive:
-// auth and store errors are still reported per call, where they belong.
+// One transport-level probe of the local endpoint per pass (or once up
+// front in cmd_sync). A connect failure means nothing is listening —
+// say so once instead of reporting a wall of per-call "connect" errors.
+// Any HTTP status counts as alive: auth and store errors are still
+// reported per call, where they belong.
 func local_alive() {
     _, _, err := api_get(sync_local, sync_local_tok,
         "/v1/store/" + sync_tomb_coll + "?limit=1")
     return err == ""
+}
+
+// The dead-local report, deduped per dead streak: sync_local_dead keeps
+// --watch from reprinting it every interval (watch.src turns repeats
+// into heartbeats). Shared by sync_pass_once and cmd_sync's
+// pre-discovery probe so a one-shot sync on a stopped service prints
+// the same single line instead of discovery noise for a pass that
+// cannot run (#213).
+func local_dead_note() {
+    if sync_local_dead { return }
+    perr("machin-365: local bkn not running at " + sync_local +
+        " — run: service start")
+    sync_local_dead = true
 }
