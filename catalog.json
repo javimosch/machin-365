@@ -85,6 +85,27 @@
      "sha256": "43488e1d7cb69c4d6f6277123e18f4e6cebe30e0a38c58b55503da1ecff1ff1a"
     }
    ]
+  },
+  {
+   "id": "sign",
+   "name": "Sign",
+   "kind": "desktop",
+   "repo": "javimosch/machin-sign",
+   "version": "0.1.0",
+   "bin": "machin-sign",
+   "desc": "Sign PDFs locally - drawn or typed signatures as real PDF annotations, evidence chain with original-fingerprint verify - agent-first sign/verify/info CLI in the same binary - simple electronic signatures, not QES",
+   "assets": [
+    {
+     "platform": "linux-amd64",
+     "url": "https://github.com/javimosch/machin-sign/releases/download/v0.1.0/machin-sign-linux-amd64",
+     "sha256": "aebd83780efbeac8c230c29e5ebf2e8a2f6b5eb1007133fd4f4ed66e822ba825"
+    },
+    {
+     "platform": "linux-arm64",
+     "url": "https://github.com/javimosch/machin-sign/releases/download/v0.1.0/machin-sign-linux-arm64",
+     "sha256": "c625a445b907fb6de71c3adfc68686d824f2c7888c7170cbce06cb50dd265aa3"
+    }
+   ]
   }
  ]
 }
