@@ -9,7 +9,7 @@
       progress / share sheet / empty / offline / quota-full + the deliberate
       omissions. hart: https://hart.intrane.fr/a/machin/drive-mockups
       **APPROVED by owner 2026-12-22** — the sign-in moment is deliberately absent
-      pending the server-provenance answer
+      — **server provenance ANSWERED by owner 2026-12-22**: non-technical users either enter a URL someone gives them, run a wizard from a hosted instance (todo), or use the local db by default. Local-first is the default — which makes machin-bkn the critical runtime, see the local-mode spike below
 - [x] Will-not-do list — in BRIEF.md
 - Toolkit spikes (all three run 2026-12-22):
   - [x] **Bytes both ways against a live bkn-drive: PASS.** Pure-MFL program
@@ -41,6 +41,28 @@
       the drop; a 20 MB upload over loopback > 10 MB/s (no memory copies
       dominating); download of the same < 2 s end to end including the 302.
 
-Remaining before app code: owner approves mockups + answers server provenance
-(BRIEF.md open decisions), hs_open_bin filed upstream, file-picker path decided
-upstream, fixture server script, speed targets written down.
+- [x] **Local-mode spike: the drive domain runs on machin-bkn — PASS
+      2026-12-22.** Full round trip with zero Go anywhere: scripts + hook +
+      signed drive-blobs namespace installed into a machin-bkn scratch db,
+      100 KB random binary uploaded through the hook and downloaded through
+      the signed URL — md5 identical. mkdir/stat/mv/rm/bin/quota all correct,
+      including `$inc` quota atomics and unicode names/content end to end
+      (facture-décembre.txt round-tripped). This validates the owner's
+      local-db-by-default answer: the drive works offline out of the box.
+      Cost: two upstream machin-bkn divergences found and fixed at the source
+      (see below). Evidence: /tmp/spike-local/ + repeatable setup-fresh.sh.
+- [x] **Upstream machin-bkn fixes (2026-12-22, same rule: gaps go upstream):**
+      1. `bkn.files.sign` missing in BOTH layers — the JS prelude in
+         vendor/bkn_qjs.c and the host op in src/script.mfl — so the download
+         op died with "TypeError: not a function". Added with Go parity
+         (ttl duration strings, 24h default).
+      2. `files.put` ignored `encoding: "base64"` and read `.content_type`
+         where the Go contract is `.contentType` — every binary upload
+         silently stored its base64 text instead of the bytes (133336 bytes
+         stored for a 100000-byte file — the exact tell). Fixed with
+         encoding/contentType/metadata passthrough.
+      Parity gate after the fixes: t-store 36/36, t-kv 7/7 unmodified.
+
+Remaining before app code: hs_open_bin merged upstream (PR open, CI green
+pending), baseline-comparison of pre-existing t-files/t-runtime gaps
+(orthogonal — those suites were already "not yet implemented").
