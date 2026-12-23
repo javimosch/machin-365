@@ -66,3 +66,13 @@
 Remaining before app code: hs_open_bin merged upstream (PR open, CI green
 pending), baseline-comparison of pre-existing t-files/t-runtime gaps
 (orthogonal — those suites were already "not yet implemented").
+
+## App progress log
+
+- 2026-12-22: **engine + CLI face v0.1 exists** — `~/ai/machin-drive` (not yet
+  pushed/released). First workflow complete end to end: login/ls/mkdir/up/
+  down/mv/rm/quota/status against a local machin-bkn, byte-identical binary
+  round-trip, unicode clean, 16/16 smoke assertions in test/smoke.sh. Design
+  deviation recorded in its AGENTS.md: engine speaks the bkn-native dialect,
+  not the bkn-drive proxy API — the local-first answer superseded the
+  assumption. Next: the window (machin-desktop GUI), then catalog entry.
