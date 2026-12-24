@@ -76,3 +76,19 @@ pending), baseline-comparison of pre-existing t-files/t-runtime gaps
   deviation recorded in its AGENTS.md: engine speaks the bkn-native dialect,
   not the bkn-drive proxy API — the local-first answer superseded the
   assumption. Next: the window (machin-desktop GUI), then catalog entry.
+- 2026-12-22: **the window v0.2** — browse/navigate/drop-upload/click-download
+  verified end to end under the shot harness against a live fixture.
+- 2026-12-24: **local-first v0.3 — the zero-setup first run is real.** The
+  sign-in screen's "Use this computer" button runs the whole provisioning
+  chain: discover the suite's local machin-bkn (config.json port + token,
+  service start if needed), install the drive domain through the CLI against
+  the live db, create the machine-only user, plain HTTP login, save config.
+  Verified under xvfb: one click from first run to the empty-drive browser,
+  drop-upload round-tripped byte-identical. Same chain exposed to agents as
+  the `local` CLI verb. Two upstream-relevant findings: machin exec/system
+  deadlock inside goroutines (filed javimosch/machin#954 — chain runs
+  synchronously on the main thread), and the drive script needing
+  --run-access user at install or every op fails blurred as "no such
+  script" (the original spike predated machin-bkn's auth hardening, which
+  is why it passed back then). Remaining before the dash: push + release
+  (owner approval), catalog entry, share-links UI (v1.x), the folder (v2).
