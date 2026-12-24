@@ -92,3 +92,11 @@ pending), baseline-comparison of pre-existing t-files/t-runtime gaps
   script" (the original spike predated machin-bkn's auth hardening, which
   is why it passed back then). Remaining before the dash: push + release
   (owner approval), catalog entry, share-links UI (v1.x), the folder (v2).
+- 2026-12-24 (later): **repos pushed, release machinery in motion.**
+  machin-bkn files.sign/files.put fixes upstream as v0.3.4 (musl release
+  binaries); machin-365 master pushed; javimosch/machin-drive created public
+  with ci+release workflows (mbkn fixture consumed from the v0.3.4 release).
+  Share links: CLI verbs verified end to end (full lifecycle byte-exact);
+  GUI share sheet renders per mockup but carries two open harness/runtime
+  issues documented in machin-drive AGENTS.md. Remaining: green CI → tag
+  v0.1.0 → catalog entry with pinned sha256 → dash.
