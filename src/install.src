@@ -539,7 +539,12 @@ func cmd_catalog(a) (code) {
         ai = ai + 1
     }
     if refresh {
-        if catalog_refresh() != 0 { return 1 }
+        // A failed refresh must not withhold the listing — the snapshot/
+        // bundled catalog is what --refresh would override, not a
+        // prerequisite (#219). The warning is already on stderr; keep its
+        // exit code so scripts still detect the failed fetch, the way
+        // `sync` reports an incomplete pass without hiding the results.
+        code = catalog_refresh()
     }
     cat := load_catalog()
     r := load_registry()
