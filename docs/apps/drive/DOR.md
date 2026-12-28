@@ -100,3 +100,14 @@ pending), baseline-comparison of pre-existing t-files/t-runtime gaps
   GUI share sheet renders per mockup but carries two open harness/runtime
   issues documented in machin-drive AGENTS.md. Remaining: green CI → tag
   v0.1.0 → catalog entry with pinned sha256 → dash.
+- 2026-12-28: **v0.1.0 shipped, in the dash, first real usage — and the
+  first real bug.** machin-365 v0.6.0 carries the catalog entry; drive
+  installs and opens from the launcher. Same day the owner dragged a file
+  in and hit a segfault: root-caused to machin-desktop's host.c freeing
+  SDL3-owned drop memory (double-free, corruption surfacing mid-upload).
+  Fixed upstream as machin-desktop#15, harness ownership semantics repaired
+  so the regression is testable. Upload-files button shipped in the same
+  release (detached zenity picker — machin#954 makes the goroutine route
+  impossible; the poll-for-marker design sidesteps it). v0.1.1 cut with
+  both. Harness lesson worth keeping: scripted input that doesn't carry
+  production memory ownership proves nothing about memory bugs.
