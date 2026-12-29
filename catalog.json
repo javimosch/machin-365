@@ -112,7 +112,7 @@
       "name": "Drive",
       "kind": "desktop",
       "repo": "javimosch/machin-drive",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "bin": "machin-drive",
       "desc": "Your files, in a window and on the command line - works offline on this computer's own storage, syncs/shares when pointed at a server - agent-first CLI in the same binary",
       "assets": [
