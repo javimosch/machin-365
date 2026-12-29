@@ -28,7 +28,7 @@ func tick(k, x, y) {
 }
 
 func app_icon(id, name, d) {
-    if id != "tasks" && id != "chat" && id != "launcher" {
+    if id != "tasks" && id != "chat" && id != "launcher" && id != "drive" && id != "notes" && id != "sheets" && id != "sign" {
         avatar(name, d)
         return
     }
@@ -36,6 +36,10 @@ func app_icon(id, name, d) {
     color := 0x6E56CFFF
     if id == "tasks" { color = 0x2E9E6BFF }
     if id == "chat" { color = 0x2F7FD6FF }
+    if id == "drive" { color = 0xE8862EFF }
+    if id == "notes" { color = 0xC98F00FF }
+    if id == "sheets" { color = 0x1F9E8EFF }
+    if id == "sign" { color = 0xB84D6EFF }
     col()
     size(d, d)
     radius(52.0 * k)
@@ -55,6 +59,35 @@ func app_icon(id, name, d) {
             px(k, 64.0, 90.0, 24.0, 24.0, 12.0, color)
             px(k, 100.0, 90.0, 24.0, 24.0, 12.0, color)
             px(k, 136.0, 90.0, 24.0, 24.0, 12.0, color)
+        } else if id == "drive" {
+            // folder: a tab sitting on a body, both plain boxes
+            px(k, 40.0, 62.0, 52.0, 24.0, 8.0, 0xFFFFFFFF)
+            px(k, 40.0, 78.0, 144.0, 94.0, 12.0, 0xFFFFFFFF)
+        } else if id == "notes" {
+            // document: white sheet, lines in the tile color
+            px(k, 54.0, 38.0, 116.0, 148.0, 10.0, 0xFFFFFFFF)
+            px(k, 74.0, 78.0, 76.0, 12.0, 6.0, color)
+            px(k, 74.0, 104.0, 76.0, 12.0, 6.0, color)
+            px(k, 74.0, 130.0, 50.0, 12.0, 6.0, color)
+        } else if id == "sheets" {
+            // spreadsheet grid: white frame plus dividers
+            px(k, 48.0, 50.0, 128.0, 10.0, 4.0, 0xFFFFFFFF)
+            px(k, 48.0, 176.0, 128.0, 10.0, 4.0, 0xFFFFFFFF)
+            px(k, 48.0, 50.0, 10.0, 136.0, 4.0, 0xFFFFFFFF)
+            px(k, 166.0, 50.0, 10.0, 136.0, 4.0, 0xFFFFFFFF)
+            px(k, 48.0, 92.0, 128.0, 10.0, 4.0, 0xFFFFFFFF)
+            px(k, 48.0, 134.0, 128.0, 10.0, 4.0, 0xFFFFFFFF)
+            px(k, 107.0, 92.0, 10.0, 94.0, 4.0, 0xFFFFFFFF)
+        } else if id == "sign" {
+            // signature: dots along a wavy stroke over an underline
+            i := 0
+            while i <= 26 {
+                t := float(i) / 26.0
+                y := 108.0 + 30.0 * sin(6.28318 * 1.5 * t)
+                px(k, 44.0 + 136.0 * t, y, 14.0, 14.0, 7.0, 0xFFFFFFFF)
+                i = i + 1
+            }
+            px(k, 44.0, 168.0, 136.0, 12.0, 6.0, 0xFFFFFFFF)
         } else {
             px(k, 46.0, 46.0, 58.0, 58.0, 14.0, 0xFFFFFFFF)
             px(k, 120.0, 46.0, 58.0, 58.0, 14.0, 0xFFFFFFFF)
