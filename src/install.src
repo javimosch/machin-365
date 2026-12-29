@@ -159,7 +159,22 @@ func write_desktop_file(id, app, bin) {
     body = body + "Environment=MACHIN_365_HOME=" + suite_home() + "\n"
     bp := env("MACHIN_365_BKN_PORT")
     if bp != "" { body = body + "Environment=MACHIN_365_BKN_PORT=" + bp + "\n" }
-    body = body + "Icon=applications-science\n"
+    ic := app_icon_svg(id)
+    if ic != "" {
+        // hicolor/scalable/apps: the freedesktop lookup every desktop
+        // follows, so Icon= resolves by bare name. The svg is not
+        // namespaced per suite home — icons are content-identical
+        // across homes, so last write winning is correct, and uninstall
+        // deliberately leaves the file behind for the same reason.
+        xdg := env("XDG_DATA_HOME")
+        if xdg == "" { xdg = env("HOME") + "/.local/share" }
+        idir := xdg + "/icons/hicolor/scalable/apps"
+        system("mkdir -p '" + idir + "'")
+        write_file(idir + "/machin-365-" + id + ".svg", ic)
+        body = body + "Icon=machin-365-" + id + "\n"
+    } else {
+        body = body + "Icon=applications-science\n"
+    }
     body = body + "Categories=Office;\n"
     body = body + "Terminal=false\n"
     fname := desktop_name(id)
@@ -412,6 +427,16 @@ func cmd_install(a) (code) {
             // rewrite entirely. --bin stays unconditional above, and a
             // dev build or missing binary falls through to a real install.
             if install_current(id, app, asset) {
+                // The bytes are current, but the .desktop entry is cheap
+                // convergence, not part of the #192 download skip: a
+                // machin-365 upgrade that changes how entries are written
+                // (icons, namespacing) must reach already-current apps on
+                // the next install run, not only on app upgrades.
+                reg := load_registry()
+                t, inst := find_installed(reg, id)
+                dst := t.bin
+                if !inst || dst == "" { dst = app_bin_dir(id) + "/" + app.bin }
+                write_desktop_file(id, app, dst)
                 println("already installed " + app.name + " " + app.version)
                 return 0
             }

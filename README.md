@@ -270,7 +270,12 @@ $MACHIN_365_HOME (default ~/.local/share/machin-365)
 ```
 
 Installed apps also get a `.desktop` entry, so they appear in the OS app
-menu — no custom launcher needed. Entries launch through `machin-365 run`
+menu — no custom launcher needed. Each app carries its own icon: one
+hand-drawn SVG per app lives in `icons/<id>.svg`, is embedded at build time
+and written to the hicolor theme at install time (`Icon=machin-365-<id>`);
+apps without a drawn icon get a generic tile rather than a stock fallback.
+Re-running `install` on an already-current app still rewrites the entry, so
+icon and entry improvements reach installed apps without an app upgrade. Entries launch through `machin-365 run`
 (service autostart included) with `MACHIN_365_HOME` baked in, and are
 namespaced per suite home so multiple homes can coexist. Entries from a
 non-default home carry the home's basename (or a hash when the basename
