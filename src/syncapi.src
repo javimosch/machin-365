@@ -70,17 +70,33 @@ func fetch_range(base, tok, ref, side, filt) (recs) {
                 // pending for this ref (sync_prov_gate, set by sync_one_ref):
                 // declaring an empty<->empty ref leaves a phantom collection
                 // on the server (#101). Gate 2 retries after the PUT; gate 1
-                // reports the ref absent instead of erroring; gate 0 means
-                // the local fetch already failed, so stay quiet here.
+                // never declares — a discovered ref gets the deny
+                // skip-message (#107) while an explicitly named data ref
+                // falls through to sync_note_err and fails the pass (#168);
+                // gate 0 means the local fetch already failed, so stay
+                // quiet here.
                 if sync_prov_gate == 2 {
                     if remote_provision(ref) { continue }
                 } else {
-                    // gate 1 + discovered: the remote administers this
-                    // ref privately — skip-message, not a typo hint (#107)
-                    if sync_prov_gate == 1 {
-                        if sync_discovered { sync_deny_ref(ref) } else { sync_note_absent(ref) }
+                    if sync_prov_gate == 1 && sync_discovered {
+                        // gate 1 + discovered: the remote administers this
+                        // ref privately — skip-message, not a typo hint (#107)
+                        sync_deny_ref(ref)
+                        quiet = true
+                    } else if sync_prov_gate == 0 || ref == sync_tomb_coll {
+                        // gate 0: the local fetch already reported its own
+                        // failure. sync/tombstones: undeclared is the normal
+                        // fresh-install state — infrastructure, not a ref
+                        // the user named — so it stays quiet.
+                        quiet = true
                     }
-                    quiet = true
+                    // Remaining case — gate 1 + an explicitly named data
+                    // ref: bkn answers the same 403 for undeclared and
+                    // admin-only collections, so "absent — check for typos"
+                    // was a guess that hid real access-policy denials behind
+                    // a clean exit 0 (#168). Explicit refs stay strict like
+                    // gate 2 and the write path (#107): quiet stays false so
+                    // the refusal reports as an ordinary remote failure.
                 }
             }
             if !quiet {
@@ -141,6 +157,11 @@ func find_rec(recs, id) {
 
 func post_doc(base, tok, ref, doc, side) {
     if side == "remote" && sync_ref_denied(ref) { return false }
+    // A ref already proven read-only this pass skips content-noop remote
+    // writes without spending the refused call; writes carrying real
+    // local changes still go through and fail honestly (#196).
+    if side == "remote" && has_ref(sync_readonly_refs, ref) &&
+        remote_push_noop(ref, doc) { return false }
     st, resp, err := api_post(base, tok, "/v1/store/" + ref, doc)
     ok := (st == 200 || st == 201) && err == ""
     if !ok && side == "remote" && is_private_admin_err(st, resp) && remote_provision(ref) {
@@ -148,10 +169,19 @@ func post_doc(base, tok, ref, doc, side) {
         ok = (st == 200 || st == 201) && err == ""
     }
     if !ok {
-        // A discovered ref the remote administers privately is skipped,
-        // not failed — see sync_deny_ref (#107).
-        if side == "remote" && sync_discovered && is_private_admin_err(st, resp) {
-            sync_deny_ref(ref)
+        // A refused write that changed nothing — a pulled doc
+        // re-stamped _mtime on a read-only collection (#196) — marks
+        // the ref read-only for the pass: pulls continue and later
+        // noop writes skip the refused call, while genuine local
+        // changes still fail honestly (#168). Discovered refs get the
+        // same classification (#200): reaching here means the remote
+        // ANSWERED the write, so the collection is readable and only
+        // writes are denied — sync_deny_ref is reserved for refs whose
+        // fetch the remote also refused (fetch_range, #107), where
+        // sync_ref_denied already skips this call.
+        if side == "remote" && is_private_admin_err(st, resp) &&
+            remote_push_noop(ref, doc) {
+            sync_mark_readonly(ref)
         } else {
             sync_note_err(side, "POST /v1/store/" + ref, st, err, resp)
         }
@@ -337,23 +367,37 @@ func api_delete(base, tok, ref, id, side) {
         []string{"Authorization: Bearer " + tok}, "")
     ok := (st == 200 || st == 204) && err == ""
     if !ok {
-        // A discovered ref the remote administers privately is skipped,
-        // not failed — see sync_deny_ref (#107).
-        if side == "remote" && sync_discovered && is_private_admin_err(st, resp) {
-            sync_deny_ref(ref)
-        } else {
-            sync_note_err(side, "DELETE " + path, st, err, resp)
-        }
+        // Same classification as post_doc (#200): a private-admin
+        // refusal that reaches here means the remote answered the
+        // delete, so the ref is readable — a genuine unwritable op
+        // fails honestly. Refs the remote refuses to even fetch are
+        // denied at fetch time (fetch_range, #107) and never reach
+        // this call (sync_ref_denied above).
+        sync_note_err(side, "DELETE " + path, st, err, resp)
     }
     return ok
 }
 
-// One transport-level probe of the local endpoint per pass. A connect
-// failure means nothing is listening — say so once instead of reporting a
-// wall of per-call "connect" errors. Any HTTP status counts as alive:
-// auth and store errors are still reported per call, where they belong.
+// One transport-level probe of the local endpoint per pass (or once up
+// front in cmd_sync). A connect failure means nothing is listening —
+// say so once instead of reporting a wall of per-call "connect" errors.
+// Any HTTP status counts as alive: auth and store errors are still
+// reported per call, where they belong.
 func local_alive() {
     _, _, err := api_get(sync_local, sync_local_tok,
         "/v1/store/" + sync_tomb_coll + "?limit=1")
     return err == ""
+}
+
+// The dead-local report, deduped per dead streak: sync_local_dead keeps
+// --watch from reprinting it every interval (watch.src turns repeats
+// into heartbeats). Shared by sync_pass_once and cmd_sync's
+// pre-discovery probe so a one-shot sync on a stopped service prints
+// the same single line instead of discovery noise for a pass that
+// cannot run (#213).
+func local_dead_note() {
+    if sync_local_dead { return }
+    perr("machin-365: local bkn not running at " + sync_local +
+        " — run: service start")
+    sync_local_dead = true
 }

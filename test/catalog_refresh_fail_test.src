@@ -1,0 +1,127 @@
+// catalog_refresh_fail_test.src — regression test for issue #219:
+// `catalog --refresh` against a server that does not host /catalog.json
+// must warn on stderr and STILL print the bundled/snapshot catalog —
+// exiting non-zero so scripts can detect the failed fetch — instead of
+// exiting 1 before any app row reaches stdout. The success path is
+// pinned too: a server that does host catalog.json refreshes the
+// snapshot and exits 0.
+//
+// The app rows go to fd 1, so cat_run_catalog dup2s fd 1 onto a temp
+// file around the cmd_catalog call (FFI) and the assertions read the
+// captured text back — the bug was precisely "nothing on stdout".
+// Run via test/run.sh.
+
+extern "c" { header "stdio.h" fn fopen(string, string) ptr fn fclose(ptr) i32 fn fflush(ptr) i32 fn fileno(ptr) i32 }
+extern "c" { header "unistd.h" fn dup(i32) i32 fn dup2(i32, i32) i32 }
+
+// catfake_serve answers every request with a fixed response: catbody ==
+// "" is a bare 404 (a server with no catalog.json), otherwise 200 + the
+// body. ready <- 1 once listen() has bound, <- 0 when it cannot.
+func catfake_serve(port, ready, catbody) {
+    srv := listen(port)
+    if srv <= 0 { ready <- 0  return }
+    ready <- 1
+    while true {
+        c := accept(srv)
+        if c <= 0 { continue }
+        socket_timeout(c, 10000)
+        req := ""
+        while index(req, "\r\n\r\n") < 0 {
+            chunk := read(c)
+            if chunk == "" { break }
+            req = req + chunk
+        }
+        status := "404 Not Found"
+        out := "{}"
+        if catbody != "" {
+            status = "200 OK"
+            out = catbody
+        }
+        write(c, "HTTP/1.1 " + status +
+            "\r\nContent-Type: application/json\r\nContent-Length: " +
+            str(len(out)) + "\r\nConnection: close\r\n\r\n" + out)
+        close(c)
+    }
+}
+
+// cat_run_catalog runs cmd_catalog with stdout captured into cap_path:
+// fd 1 is dup2'ed onto the file for the call, fflush(0) pushes the
+// stdio buffer out while fd 1 still points at the file, then fd 1 is
+// restored. Returns cmd_catalog's exit code.
+func cat_run_catalog(refresh_flag, cap_path) (code) {
+    code = -1
+    saved := dup(1)
+    f := fopen(cap_path, "w")
+    assert(f != 0, "capture file opened for " + cap_path)
+    if f == 0 { return code }
+    dup2(fileno(f), 1)
+    if refresh_flag {
+        code = cmd_catalog([]string{"machin-365", "catalog", "--refresh"})
+    } else {
+        code = cmd_catalog([]string{"machin-365", "catalog"})
+    }
+    fflush(0)
+    dup2(saved, 1)
+    close(saved)
+    fclose(f)
+    return code
+}
+
+func main() {
+    ready := make(chan int)
+    // 18995 never hosts a catalog (the issue's repro); 18996 serves a
+    // one-app catalog.json so the refresh success path is pinned too.
+    catbody := "{\"suite_version\":1,\"server_default\":\"\",\"apps\":[" +
+        "{\"id\":\"zzcat\",\"name\":\"Zed Catalog\",\"kind\":\"cli\"," +
+        "\"repo\":\"x\",\"version\":\"9.9.9\",\"bin\":\"zz\"," +
+        "\"desc\":\"fake app\",\"assets\":[]}]}"
+    go catfake_serve(18995, ready, "")
+    go catfake_serve(18996, ready, catbody)
+    r1 := <-ready
+    r2 := <-ready
+    assert(r1 == 1 && r2 == 1, "both fake catalog servers listening")
+
+    // run.sh shares one MACHIN_365_HOME across test files — start from a
+    // clean catalog state so the bundled catalog is what prints.
+    remove(catalog_path())
+
+    c := load_config()
+    c.server = "http://127.0.0.1:18995"
+    assert(save_config(c) == 0, "write fake-server config")
+
+    // 1. the regression: failed refresh must not withhold the listing.
+    //    Exit stays non-zero (scripts can still detect the failed fetch)
+    //    and no snapshot may be written for a catalog that never arrived.
+    code := cat_run_catalog(true, suite_home() + "/cap-fail.txt")
+    assert_eq_int(code, 1, "refresh against catalog-less server exits 1")
+    out := read_file(suite_home() + "/cap-fail.txt")
+    assert(contains(out, "\tavailable\t"),
+        "bundled catalog rows still printed after failed refresh")
+    assert(!contains(out, "catalog refreshed"),
+        "no refresh success line on a failed fetch")
+    assert(read_file(catalog_path()) == "",
+        "failed refresh wrote no snapshot")
+
+    // plain `catalog` on the same server is unaffected
+    pcode := cat_run_catalog(false, suite_home() + "/cap-plain.txt")
+    assert_eq_int(pcode, 0, "plain catalog exits 0")
+    assert(contains(read_file(suite_home() + "/cap-plain.txt"),
+        "\tavailable\t"), "plain catalog prints rows")
+
+    // 2. success path: a server that hosts catalog.json refreshes the
+    //    snapshot, prints the fetched catalog, exits 0.
+    c.server = "http://127.0.0.1:18996"
+    assert(save_config(c) == 0, "write catalog-server config")
+    scode := cat_run_catalog(true, suite_home() + "/cap-ok.txt")
+    assert_eq_int(scode, 0, "refresh against catalog server exits 0")
+    sout := read_file(suite_home() + "/cap-ok.txt")
+    assert(contains(sout, "catalog refreshed"), "refresh success line printed")
+    assert(contains(sout, "zzcat"), "fetched catalog row printed")
+    assert(contains(read_file(catalog_path()), "zzcat"),
+        "snapshot holds the fetched catalog")
+    // leave the shared suite home as found — later tests must see the
+    // bundled catalog, not this file's one-app snapshot.
+    remove(catalog_path())
+
+    test_summary()
+}

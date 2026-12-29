@@ -19,6 +19,24 @@ print("    s = " + json.dumps(open("catalog.json").read(), ensure_ascii=False))
 print("}")
 PY
 
+# App icons: one committed SVG per app in icons/, embedded exactly like the
+# catalog above — menu entries reference them by hicolor name at install time.
+python3 - <<'PY' > src/icons_gen.src
+import json, os
+print("func app_icon_svg(id) (s) {")
+print('    s = ""')
+for f in sorted(os.listdir("icons")):
+    if f.endswith(".svg"):
+        appid = f[:-4]
+        svg = open("icons/" + f).read().strip()
+        print('    if id == "' + appid + '" { s = ' + json.dumps(svg, ensure_ascii=False) + " }")
+# generic fallback tile so apps without a drawn icon still get a distinct,
+# non-flashcard entry in the menu instead of the stock science flask
+fb = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><rect x="16" y="16" width="224" height="224" rx="52" fill="#5A5A66"/><circle cx="128" cy="128" r="52" fill="#FFFFFF"/></svg>'
+print('    if s == "" { s = ' + json.dumps(fb) + " }")
+print("}")
+PY
+
 # Suite version stamp: generated, not committed — same pattern as
 # catalog_gen.src above. Resolution order: MACHIN_365_VERSION override,
 # `git describe --tags --always` (the exact tag on release builds,

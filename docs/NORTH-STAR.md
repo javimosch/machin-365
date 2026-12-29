@@ -32,11 +32,11 @@ but have not run them, so we don't claim them yet.
 
 | Check | Today |
 |---|---|
-| Extra commands | ❌ more than 0. Storage is set up with `machin-365 service install`, and the launcher must be built from source |
+| Extra commands | ❌ more than 0. Storage and apps are set up with `machin-365` commands, and the launcher is not released yet |
 | Task still there after reopening | ⬜ not measured from a clean install |
 | Data safety | ❌ copies with the same timestamp can stay different without any warning ([#37](https://github.com/javimosch/machin-365/issues/37)) |
-| Ubuntu 22.04 | ❌ released Tasks and Chat 0.2.1 don't run there. The suite 0.4.1 and storage server 0.3.2 work in the checks run: install script, server name lookup, update, storage setup and a two-server sync |
-| Ubuntu 24.04 | 🟡 Tasks and Chat 0.2.1 started in a container with a virtual display; the whole first-use path has not been run |
+| Ubuntu 22.04 | 🟡 Tasks 0.2.2 opened and showed stored tasks; Chat 0.2.3 showed incoming messages. The whole first-use path has not been run |
+| Ubuntu 24.04 | 🟡 Tasks 0.2.2 and Chat 0.2.3 pass startup checks with a virtual display; the whole first-use path has not been run |
 
 ## How to measure it
 

@@ -5,7 +5,13 @@
 // sync-manifest.txt is the local baseline: ids that were present locally
 // at the end of the last pass. An id that was synced but is absent now
 // was deleted by *some* client; sync writes the tombstone marker itself
-// so the delete propagates like an app delete would.
+// so the delete propagates like an app delete would. Like the remote
+// baseline it records each id's last-seen _mtime (v2): a live tombstone
+// explains the absence only when the vanished local copy was OLDER than
+// the marker — a newer copy is an unexplained delete the safety net must
+// still flag, and without the mtime a stale tombstone would both excuse
+// that delete and get re-stamped into a marker that destroys the remote
+// edit-after-delete survivor (#183).
 //
 // sync-remote-manifest.txt is the mirror baseline: ids that were present
 // on the remote at the end of the last pass. A raw store-API DELETE
@@ -24,20 +30,29 @@
 // remote_missing_ids.
 //
 // File format (one section per synced collection):
-//   machin-365 sync-manifest v1|v2
+//   machin-365 sync-manifest v1|v2|v3
 //   account <key>
 //   ref "<json-escaped ref>"
-//   "<json-escaped id>"             v1 line — local manifest
-//   ["<json-escaped id>",<mtime>]   v2 line — remote manifest: the remote
-//                                   record's _mtime when last seen
+//   "<json-escaped id>"             legacy v1 line — mtime unknown (0)
+//   ["<json-escaped id>",<mtime>]   v2 line — the record's _mtime on that
+//                                   side when last seen post-merge
+//   ["<json-escaped id>",<mtime>,   v3 line — remote manifest only: v2
+//    "<content-fingerprint>"]       plus the synced content fingerprint
+//                                   (fp.src) the equal-_mtime tie-break
+//                                   compares against (#37). Lines stay
+//                                   decodable by v2 readers — they read
+//                                   [0]/[1].
 //   ...
 // The in-memory map is ref -> blob, where a blob is the section's id
 // lines verbatim, so load/save round-trip without re-encoding. v2 mtimes
-// let remote_missing_ids tell a tombstone-covered absence (the remote
-// copy last seen was OLDER than the marker — the copy its propagation
-// removed) from an unexplained one (copy NEWER than the marker, which
-// tomb_wins would not have deleted). v1 lines decode with mtime 0 =
-// unknown, keeping the pre-v2 tombstone-covered excuse.
+// let remote_missing_ids and tomb_missing_ids tell a tombstone-covered
+// absence (the vanished copy last seen was OLDER than the marker — the
+// copy its propagation removed) from an unexplained one (copy NEWER
+// than the marker, which tomb_wins would not have deleted). v1 lines
+// decode with mtime 0 = unknown, keeping the pre-v2 tombstone-covered
+// excuse. v3 lines (remote manifest only) add the synced content
+// fingerprint the equal-_mtime tie-break compares against (#37); v2
+// readers still decode them through elements [0]/[1].
 //
 // Baselines are per identity: sync-manifest.<key>.txt and
 // sync-remote-manifest.<key>.txt, one file per manifest key, so an
@@ -79,21 +94,37 @@ func man_encode(ids) (blob) {
     return blob
 }
 
-// v2 encode for the remote manifest: each line is ["<id>",<mtime>] —
-// the remote record's _mtime when last seen (0 when unknown). The local
-// baseline stays v1; only remote_missing_ids consumes the mtimes.
-func man_encode_mt(ids, mts) (blob) {
+// v2/v3 encode for both manifests: each line is ["<id>",<mtime>] or,
+// when a content fingerprint is known, ["<id>",<mtime>,"<fp>"] — the
+// record's _mtime on that side when last seen post-merge (0 when
+// unknown) plus, for the remote baseline, the synced content
+// fingerprint fp.src's tie-break needs as its ancestor (#37). The
+// local manifest passes an empty fps and stays v2; the remote one
+// passes the pass's fingerprints and writes v3 lines when known.
+// remote_missing_ids, tomb_missing_ids and the tie-break consume the
+// fields (#97, #183, #37).
+func man_encode_mt(ids, mts, fps) (blob) {
     blob = ""
     i := 0
     while i < len(ids) {
-        blob = blob + "[" + json(ids[i]) + "," + str(mts[ids[i]]) + "]\n"
+        fp := fps[ids[i]]
+        if fp == "" {
+            blob = blob + "[" + json(ids[i]) + "," + str(mts[ids[i]]) + "]\n"
+        } else {
+            blob = blob + "[" + json(ids[i]) + "," + str(mts[ids[i]]) +
+                "," + json(fp) + "]\n"
+        }
         i = i + 1
     }
     return blob
 }
 
-func man_decode(blob) (ids) {
-    ids = []string{}
+// id -> content fingerprint out of a remote-manifest blob. v1 lines and
+// v2 lines (no third element) yield no entry — the tie-break treats a
+// missing ancestor as "unknown" and falls back to the deterministic
+// fingerprint winner.
+func man_fps(blob) (fps) {
+    fps = make(map[string]string)
     rest := blob
     while rest != "" {
         e := index(rest, "\n")
@@ -104,23 +135,20 @@ func man_decode(blob) (ids) {
         } else {
             rest = ""
         }
-        if line != "" {
-            if has_prefix(line, "[") {
-                // v2 line ["id",mtime] — the id is element 0
-                v, ve := json_get(line, "[0]")
-                if ve == "" { ids = append(ids, parse(v, "")) }
-            } else {
-                ids = append(ids, parse(line, ""))
-            }
+        if !has_prefix(line, "[") { continue }
+        iv, ie := json_get(line, "[0]")
+        fv, fe := json_get(line, "[2]")
+        if ie == "" && fe == "" {
+            fps[parse(iv, "")] = parse(fv, "")
         }
     }
-    return ids
+    return
 }
 
 // v2-aware decode returning the id list plus id -> last-seen mtime.
-// v1 lines yield mtime 0 (unknown) — remote_missing_ids treats that as
-// "cannot prove the remote copy post-dates the tombstone" and keeps the
-// tombstone-covered excuse.
+// v1 lines yield mtime 0 (unknown) — the *_missing_ids checks treat that
+// as "cannot prove the vanished copy post-dates the tombstone" and keep
+// the tombstone-covered excuse.
 func man_decode_mt(blob) (ids, mts) {
     ids = []string{}
     mts = make(map[string]int)
@@ -215,13 +243,13 @@ func manifest_write(path, tmp, man, acct, refs, ver) {
 func save_manifest(man, acct, refs) {
     manifest_write(manifest_stem() + acct + ".txt",
         suite_home() + "/.sync-manifest." + acct + ".tmp",
-        man, acct, refs, "v1")
+        man, acct, refs, "v2")
 }
 
 func save_remote_manifest(man, acct, refs) {
     manifest_write(remote_manifest_stem() + acct + ".txt",
         suite_home() + "/.sync-remote-manifest." + acct + ".tmp",
-        man, acct, refs, "v2")
+        man, acct, refs, "v3")
 }
 
 // Load the baseline for one identity. Baselines live in per-key files
@@ -310,29 +338,50 @@ func remote_manifest_begin() (man, ckey) {
     return
 }
 
-// Fold one just-merged ref into the next baseline. A complete fetch on
-// the side the baseline describes (ok + ids) makes the post-merge id set
-// authoritative; an incomplete one keeps the previous baseline so the
-// next pass can still tell a real delete from a bad page.
-func manifest_note(ref, man, man_new, ok, ids) {
+// Fold one just-merged ref into the next v2 baseline. A complete fetch
+// on the side the baseline describes (ok + ids) makes the post-merge id
+// set authoritative; an incomplete one keeps the previous baseline so
+// the next pass can still tell a real delete from a bad page. Each line
+// carries the record's last-seen _mtime on that side so the
+// *_missing_ids checks can compare a covering tombstone against the
+// mtime of the copy it claims to have removed. mts is empty/ignored
+// when the side's fetch was incomplete (ok false keeps the old blob,
+// mtimes included). The local baseline passes no fingerprints, so its
+// lines stay v2 — only the remote baseline carries them (v3).
+func manifest_note(ref, man, man_new, ok, ids, mts) {
     if ref == sync_tomb_coll { return }
     if ok {
-        man_new[ref] = man_encode(ids)
+        man_new[ref] = man_encode_mt(ids, mts, make(map[string]string))
     } else if man[ref] != "" {
         man_new[ref] = man[ref]
     }
 }
 
 // Remote-side variant of manifest_note: the remote baseline is written
-// in v2 form — each line carries the remote record's last-seen _mtime —
-// so remote_missing_ids can compare a covering tombstone against the
-// mtime of the copy it claims to have removed. mts is empty/ignored
+// in v3 form — each line carries the remote record's last-seen _mtime
+// plus, when known, the synced content fingerprint — so
+// remote_missing_ids can compare a covering tombstone against the
+// mtime of the copy it claims to have removed and the equal-_mtime
+// tie-break (fp.src) has its ancestor (#37). mts/fps are empty/ignored
 // when the remote fetch was incomplete (ok false keeps the old blob,
-// mtimes included).
-func manifest_note_mt(ref, man, man_new, ok, ids, mts) {
+// mtimes and fingerprints included). An id this pass could not
+// fingerprint carries its previous fingerprint forward — the remote
+// doc's content only changes through the merge, which fingerprints
+// every write it makes.
+func manifest_note_mt(ref, man, man_new, ok, ids, mts, fps) {
     if ref == sync_tomb_coll { return }
     if ok {
-        man_new[ref] = man_encode_mt(ids, mts)
+        old := man_fps(man[ref])
+        nf := make(map[string]string)
+        i := 0
+        while i < len(ids) {
+            id := ids[i]
+            fp := fps[id]
+            if fp == "" { fp = old[id] }
+            if fp != "" { nf[id] = fp }
+            i = i + 1
+        }
+        man_new[ref] = man_encode_mt(ids, mts, nf)
     } else if man[ref] != "" {
         man_new[ref] = man[ref]
     }

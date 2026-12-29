@@ -7,8 +7,9 @@
 // scope-keyed row beside the app's scope-less original.
 //
 // Conflict policy: last-writer-wins on the _mtime field — milliseconds
-// since epoch, the unit sync itself writes (now_ms()). Sync stamps
-// _mtime on any doc it writes that lacks one.
+// since epoch, the unit sync itself writes (now_ms()) — plus a
+// three-way content-fingerprint tie-break on equal mtimes (fp.src).
+// Sync stamps _mtime on any doc it writes that lacks one.
 //
 // Deletes DO propagate via tombstones (see tombs.src for the marker
 // format and migration): a deleter POSTs a marker to sync/tombstones,
@@ -57,10 +58,12 @@ var sync_refresh_warned = false
 
 // sync_discovered is true when the ref set came from auto-discovery (no
 // --collections flag, no sync_collections config). Discovered refs get
-// fail-soft treatment on remote write-denial: a shared server lists
-// collections the token may read but not administer, and those must not
-// fail every pass (#107). Explicitly configured refs stay strict — the
-// user asked for them by name.
+// fail-soft treatment when the remote cannot even be read — the
+// administered-privately fetch refusal skips the ref for the pass
+// (#107). A remote that answers reads but refuses writes is read-only,
+// not absent: write refusals classify exactly like explicit refs —
+// content-noop pushes mark the ref read-only and pulls continue, while
+// genuine unwritable changes fail the pass (#196, #200).
 var sync_discovered = false
 
 // sync_denied_refs lists refs whose remote side answered the
@@ -87,8 +90,18 @@ var sync_rpost_ids = []string{}
 
 // sync_rpost_mts maps each sync_rpost_ids entry to the remote-side
 // _mtime the record will hold after this pass — the remote manifest's
-// v2 payload (manifests.src man_encode_mt).
+// v3 payload (manifests.src man_encode_mt).
 var sync_rpost_mts = make(map[string]int)
+
+// sync_post_mts is the local-side mirror of sync_rpost_mts: each
+// sync_post_ids entry mapped to the _mtime the record will hold locally
+// after this pass — the local manifest's v2 payload, consumed by
+// tomb_missing_ids (#183).
+var sync_post_mts = make(map[string]int)
+
+// sync_rpost_fps is the v3 sibling of sync_rpost_mts: each entry's
+// synced content fingerprint — the tie-break's ancestor (#37).
+var sync_rpost_fps = make(map[string]string)
 
 // merge one collection both ways. tm maps "ref|id" -> tombstone _mtime;
 // records older than their tombstone are DELETE'd on their side and then
@@ -106,14 +119,14 @@ func sync_one_ref(ref, tm, man, rman) {
     e0 := sync_err_count
     lr := fetch_records(sync_local, sync_local_tok, ref, "local")
     lok := sync_fetch_ok
-    heal_future_mtimes(sync_local, sync_local_tok, ref, lr, "local")
+    heal_mtimes(sync_local, sync_local_tok, ref, lr, "local")
     // Arm read-path self-provisioning for the remote fetch below: the
     // remote collection is only worth declaring when this pass would push
     // local records into it (#101).
     sync_prov_gate = sync_prov_gate_for(ref, lr, tm, lok)
     rr := fetch_records(sync_remote, sync_remote_tok, ref, "remote")
     rok := sync_fetch_ok
-    heal_future_mtimes(sync_remote, sync_remote_tok, ref, rr, "remote")
+    heal_mtimes(sync_remote, sync_remote_tok, ref, rr, "remote")
     // Captured with rok for the same reason: the vanished-sync calls
     // below run nested fetches that overwrite both globals.
     rabsent := sync_fetch_absent
@@ -135,6 +148,10 @@ func sync_one_ref(ref, tm, man, rman) {
         tm = tomb_remote_vanished_sync(ref, lr, rr, tm, man, rman)
     }
     post := []string{}
+    // post_mt carries each post id's local-side _mtime for the manifest's
+    // v2 lines — provisional values from the pre-delete survivors,
+    // refreshed post-heal inside the merge and on remote→local pulls.
+    post_mt := make(map[string]int)
 
     // The merge itself needs the same completeness gate delete detection
     // got above (#152): a record missing from a partial fetch is unseen,
@@ -163,15 +180,17 @@ func sync_one_ref(ref, tm, man, rman) {
             }
         } else if id != "" {
             post = append(post, id)
+            post_mt[id] = rec_mtime_bounded(r)
         }
         j = j + 1
     }
     // Remote pre-delete doubles as the post-merge remote id set for the
     // remote manifest. A push only fires for ids absent or tomb-dead on
     // the remote, so no id can be recorded twice. rpost_mt carries each
-    // id's remote-side _mtime for the manifest's v2 lines.
+    // id's remote-side _mtime for the manifest's v3 lines.
     rpost := []string{}
     rpost_mt := make(map[string]int)
+    rpost_fps := make(map[string]string)
     j = 0
     while j < len(rr) {
         r := rr[j]
@@ -184,6 +203,9 @@ func sync_one_ref(ref, tm, man, rman) {
         } else if id != "" {
             rpost = append(rpost, id)
             rpost_mt[id] = mt
+            // remote doc's content fp — a successful push overwrites it
+            // with the winner's; every other outcome leaves it correct
+            rpost_fps[id] = rec_fingerprint(ref, r)
         }
         j = j + 1
     }
@@ -206,6 +228,11 @@ func sync_one_ref(ref, tm, man, rman) {
             perr("machin-365: sync: " + ref + ": stamped _mtime on " +
                 str(hn) + " local record(s) written without it")
         }
+        // Last-synced content fingerprints (remote manifest v3) — the
+        // tie-break's ancestor for lm == rm records (#37); empty on
+        // pre-v3 baselines, where ties use the fingerprint winner.
+        afps := man_fps(rman[ref])
+        tie_conf := 0
         j := 0
         while j < len(lr) {
             lrec := lr[j]
@@ -215,35 +242,82 @@ func sync_one_ref(ref, tm, man, rman) {
             rrec := find_rec(rr, id)
             rdead := rrec != "" && tomb_wins(tm, ref, id, rec_mtime_bounded(rrec))
             if !ldead {
+                // post-heal mtime — heal_local_docs may have just stamped
+                // this record, and a remote-wins pull below overwrites it
+                // with the pulled doc's stamp instead.
+                if id != "" { post_mt[id] = lm }
                 if rrec == "" || rdead {
-                    // local-only (or remote copy dead) → push
-                    if sync_write_rec(ref, lrec, true) {
+                    // local-only (or remote copy dead) → push; no live
+                    // remote twin, so a write refusal is never a
+                    // pull-echo noop — peer stays "" (#196)
+                    if sync_write_rec(ref, lrec, true, "") {
                         pushed = pushed + 1
                         if id != "" {
                             rpost = append(rpost, id)
                             rpost_mt[id] = push_mtime(lrec, ref)
+                            rpost_fps[id] = rec_fingerprint(ref, lrec)
                         }
                     }
                 } else {
                     rm := rec_mtime_bounded(rrec)
                     if lm > rm {
-                        if sync_write_rec(ref, lrec, true) {
+                        if sync_write_rec(ref, lrec, true, rrec) {
                             pushed = pushed + 1
                             // the remote now holds the newer local doc —
                             // refresh the mtime pre-delete recorded
-                            if id != "" { rpost_mt[id] = push_mtime(lrec, ref) }
+                            if id != "" {
+                                rpost_mt[id] = push_mtime(lrec, ref)
+                                rpost_fps[id] = rec_fingerprint(ref, lrec)
+                            }
                         }
                     } else if rm > lm {
                         // remote→local pull — skipped once the ref's remote
                         // side denied writes this pass (sync_deny_ref, #107)
                         if !sync_ref_denied(ref) &&
-                            sync_write_rec(ref, rrec, false) { pulled = pulled + 1 }
+                            sync_write_rec(ref, rrec, false, rrec) {
+                            pulled = pulled + 1
+                            if id != "" { post_mt[id] = push_mtime(rrec, ref) }
+                        }
                     } else {
-                        same = same + 1
+                        // lm == rm: _mtime is only a writer-managed hint —
+                        // writers that never refresh it (raw PATCH/POST)
+                        // diverge silently as `same` forever. The three-way
+                        // tie-break (fp.src) compares content against the
+                        // last-synced fingerprint; both-changed warns.
+                        w, conf := tie_winner(ref, lrec, rrec, afps[id])
+                        if conf != 0 { tie_conf = tie_conf + 1 }
+                        if w == 0 {
+                            same = same + 1
+                        } else if w == 1 {
+                            if sync_write_rec(ref, lrec, true, rrec) {
+                                pushed = pushed + 1
+                                // the remote now holds the winning local
+                                // doc — refresh the mtime/fp pre-delete
+                                // recorded
+                                if id != "" {
+                                    rpost_mt[id] = push_mtime(lrec, ref)
+                                    rpost_fps[id] = rec_fingerprint(ref, lrec)
+                                }
+                            }
+                        } else {
+                            // remote→local pull — skipped once the ref's
+                            // remote side denied writes this pass
+                            // (sync_deny_ref, #107)
+                            if !sync_ref_denied(ref) &&
+                                sync_write_rec(ref, rrec, false, rrec) {
+                                pulled = pulled + 1
+                                if id != "" { post_mt[id] = push_mtime(rrec, ref) }
+                            }
+                        }
                     }
                 }
             }
             j = j + 1
+        }
+        if tie_conf > 0 {
+            perr("machin-365: sync: " + ref + ": " + str(tie_conf) +
+                " record(s) changed on both sides at equal _mtime —" +
+                " kept the higher-fingerprint version (#37)")
         }
         // remote-only (or local-dead) docs → pull
         j := 0
@@ -257,9 +331,12 @@ func sync_one_ref(ref, tm, man, rman) {
                     // remote→local pull — skipped once the ref's remote
                     // side denied writes this pass (sync_deny_ref, #107)
                     if !sync_ref_denied(ref) &&
-                        sync_write_rec(ref, rrec, false) {
+                        sync_write_rec(ref, rrec, false, rrec) {
                         pulled = pulled + 1
-                        if id != "" { post = append(post, id) }
+                        if id != "" {
+                            post = append(post, id)
+                            post_mt[id] = push_mtime(rrec, ref)
+                        }
                     }
                 }
             }
@@ -267,6 +344,7 @@ func sync_one_ref(ref, tm, man, rman) {
         }
     }
     sync_post_ids = post
+    sync_post_mts = post_mt
     // post/rpost describe each side's post-pass id sets — the pre-delete
     // survivors plus whatever the merge added — so they stay accurate
     // even when the merge was skipped. The LOCAL baseline can advance on
@@ -281,6 +359,7 @@ func sync_one_ref(ref, tm, man, rman) {
     sync_post_ok = lok
     sync_rpost_ids = rpost
     sync_rpost_mts = rpost_mt
+    sync_rpost_fps = rpost_fps
     sync_rpost_ok = rok && lok
     pout(ref + ": pushed=" + str(pushed) + " pulled=" + str(pulled) +
         " deleted=" + str(deleted) + " same=" + str(same) +
@@ -303,15 +382,12 @@ func sync_pass_once(refs) {
     sync_mtime_suspect = 0
     sync_remote_auth_err = false
     sync_provision_tried = []string{}
-    sync_absent_pass = []string{}
     sync_denied_refs = []string{}
+    sync_readonly_refs = []string{}
+    sync_push_peer = ""
     sync_scope_cache = make(map[string]string)
     if !local_alive() {
-        if !sync_local_dead {
-            perr("machin-365: local bkn not running at " + sync_local +
-                " — run: service start")
-            sync_local_dead = true
-        }
+        local_dead_note()
         return
     }
     sync_local_dead = false
@@ -333,8 +409,8 @@ func sync_pass_once(refs) {
     while i < len(refs) {
         ref := refs[i]
         if ref != sync_tomb_coll { sync_one_ref(ref, tm, man, rman) }
-        manifest_note(ref, man, man_new, sync_post_ok, sync_post_ids)
-        manifest_note_mt(ref, rman, rman_new, sync_rpost_ok, sync_rpost_ids, sync_rpost_mts)
+        manifest_note(ref, man, man_new, sync_post_ok, sync_post_ids, sync_post_mts)
+        manifest_note_mt(ref, rman, rman_new, sync_rpost_ok, sync_rpost_ids, sync_rpost_mts, sync_rpost_fps)
         surv_note(ref, "local", sync_post_ids)
         surv_note(ref, "remote", sync_rpost_ids)
         i = i + 1
@@ -389,6 +465,18 @@ func cmd_sync(a) (code) {
         return 1
     }
 
+    // A one-shot pass aborts in sync_pass_once when the local bkn is
+    // dead — probe once before discovery so a stopped service fails
+    // fast with the single actionable error, instead of discovery
+    // noise ("discovering from bkn.db") for refs the pass would never
+    // use (#213). --watch is exempt: its passes retry, and the bkn.db
+    // fallback is what lets a watch started against a stopped service
+    // still learn its refs.
+    if watch == 0 && !local_alive() {
+        local_dead_note()
+        return 1
+    }
+
     refs, discovered := discover_refs(coll_arg)
     if have_coll && len(refs) == 0 {
         eprintln("machin-365: --collections named no collections")
@@ -413,8 +501,7 @@ func cmd_sync(a) (code) {
         // forever — that is a broken login, not an idle sync (#119).
         warn_orgless_session()
         println("nothing to sync — no collections found")
-        println("hint: machin-365 sync --collections ns/coll,ns/coll2  (remembered)")
-        println("      or: machin-365 config set sync_collections ns/coll,ns/coll2")
+        print_empty_sync_hint() // names caller-visible remote colls on an empty store (#194)
         if sync_orgless_block { return 1 }
         return code
     }
@@ -446,6 +533,6 @@ func cmd_sync(a) (code) {
     sync_pass(refs)
     sync_lock_release()
     if sync_local_dead || sync_err_count > 0 { return 1 }
-    if have_coll { return persist_coll_flag(refs) }
+    if have_coll { persist_explicit_refs(refs) }
     return code
 }

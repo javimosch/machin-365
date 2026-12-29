@@ -1,0 +1,312 @@
+// sync_vanished_test.src — regression test for issue #183: the
+// local-side vanished-id safety net must not let a stale tombstone
+// destroy an edit-after-delete survivor.
+//
+// Mirror of #93/#97 on the remote side: when a record vanishes locally
+// and a LIVE tombstone already covers the id, the local manifest's
+// last-seen _mtime decides whether the absence is explained (the copy
+// was OLDER than the marker — the copy its propagation removed) or
+// unexplained (the copy was NEWER — tomb_wins could not have deleted
+// it, so a raw store-API DELETE needs a fresh marker). Before the fix,
+// any live tombstone older than the remote copy's _mtime got a fresh
+// marker stamped max(now, rmt+1) — always newer than the remote edit —
+// and the merge deleted the survivor on every device.
+//
+// Two in-process fake bkn servers (local + remote); the "other device's"
+// edit-after-delete is written straight to the remote, which is the
+// state a synced peer leaves behind. Run via test/run.sh.
+
+// --- fake bkn ----------------------------------------------------------------
+
+// fake_read accumulates one HTTP request: headers through CRLFCRLF, then
+// exactly Content-Length body bytes (read() returns arbitrary chunks).
+func fake_read(fd) (req) {
+    buf := ""
+    while index(buf, "\r\n\r\n") < 0 {
+        c := read(fd)
+        if c == "" { return "" }
+        buf = buf + c
+    }
+    he := index(buf, "\r\n\r\n")
+    head := substr(buf, 0, he)
+    lh := to_lower(head)
+    cl := 0
+    p := index(lh, "content-length:")
+    if p >= 0 {
+        i := p + 15
+        while i < len(lh) && substr(lh, i, i + 1) == " " { i = i + 1 }
+        n := 0
+        while i < len(lh) {
+            ch := substr(lh, i, i + 1)
+            if ch < "0" || ch > "9" { break }
+            n = n * 10 + parse_int(ch)
+            i = i + 1
+        }
+        cl = n
+    }
+    body := substr(buf, he + 4, len(buf))
+    while len(body) < cl {
+        c := read(fd)
+        if c == "" { break }
+        body = body + c
+    }
+    return head + "\r\n\r\n" + body
+}
+
+// st is one server's whole state: "n" mints ids, "d|<ref>|<id>" holds the
+// raw stored document (id inside, like bkn's read-merged shape).
+func fake_list(st, ref) (out) {
+    out = "["
+    first := true
+    p := "d|" + ref + "|"
+    ks := keys(st)
+    i := 0
+    while i < len(ks) {
+        k := ks[i]
+        if has_prefix(k, p) {
+            if !first { out = out + "," }
+            first = false
+            out = out + st[k]
+        }
+        i = i + 1
+    }
+    return out + "]"
+}
+
+func fake_route(st, req) (resp) {
+    le := index(req, "\r\n")
+    line := substr(req, 0, le)
+    sp1 := index(line, " ")
+    rest := substr(line, sp1 + 1, len(line))
+    sp2 := index(rest, " ")
+    method := substr(line, 0, sp1)
+    path := substr(rest, 0, sp2)
+    q := index(path, "?")
+    if q >= 0 { path = substr(path, 0, q) }
+    he := index(req, "\r\n\r\n")
+    body := ""
+    if he >= 0 { body = substr(req, he + 4, len(req)) }
+    segs := []string{}
+    parts := split(path, "/")
+    i := 0
+    while i < len(parts) {
+        if parts[i] != "" { segs = append(segs, parts[i]) }
+        i = i + 1
+    }
+    status := "404 Not Found"
+    out := "{\"ok\":false,\"error\":{\"message\":\"no such route\",\"type\":\"not_found\"}}"
+    if len(segs) >= 4 && segs[0] == "v1" && segs[1] == "store" {
+        ref := segs[2] + "/" + segs[3]
+        if method == "GET" && len(segs) == 4 {
+            status = "200 OK"
+            out = "{\"ok\":true,\"records\":" + fake_list(st, ref) + "}"
+        }
+        if method == "GET" && len(segs) >= 5 {
+            doc := st["d|" + ref + "|" + segs[4]]
+            if doc == "" {
+                status = "404 Not Found"
+                out = "{\"ok\":false,\"error\":{\"message\":\"record not found\",\"type\":\"not_found\"}}"
+            } else {
+                status = "200 OK"
+                out = "{\"ok\":true,\"record\":" + doc + "}"
+            }
+        }
+        if method == "POST" && len(segs) == 4 {
+            iv, ie := json_get(body, ".id")
+            id := ""
+            if ie == "" { id = parse(iv, "") }
+            if id == "" {
+                n := parse_int(st["n"]) + 1
+                st["n"] = str(n)
+                id = "id-" + str(n)
+                inner := substr(body, 1, len(body) - 1)
+                if trim(inner) == "" {
+                    body = "{\"id\":\"" + id + "\"}"
+                } else {
+                    body = substr(body, 0, len(body) - 1) + ",\"id\":\"" + id + "\"}"
+                }
+            }
+            st["d|" + ref + "|" + id] = body
+            status = "200 OK"
+            out = "{\"ok\":true,\"record\":" + body + "}"
+        }
+        if method == "DELETE" {
+            // A bare collection DELETE (no record id) answers 405 so sync's
+            // api_del_mode probe picks the record-path form, like the Go
+            // bkn; record deletes then arrive as /v1/store/<ns>/<coll>/<id>.
+            if len(segs) == 4 {
+                status = "405 Method Not Allowed"
+                out = "{\"ok\":false,\"error\":{\"message\":\"unsupported method\",\"type\":\"method_not_allowed\"}}"
+            } else {
+                k := "d|" + ref + "|" + segs[4]
+                if st[k] == "" {
+                    status = "404 Not Found"
+                    out = "{\"ok\":false,\"error\":{\"message\":\"record not found\",\"type\":\"not_found\"}}"
+                } else {
+                    delete(st, k)
+                    status = "200 OK"
+                    out = "{\"ok\":true,\"deleted\":\"" + segs[4] + "\"}"
+                }
+            }
+        }
+    }
+    return "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
+        str(len(out)) + "\r\nConnection: close\r\n\r\n" + out
+}
+
+// One accept loop per fake server; docs stay in this goroutine's map so the
+// two servers share no state. ready <- 1 once listen() has bound.
+func fake_bkn(port, ready) {
+    srv := listen(port)
+    if srv <= 0 { return }
+    ready <- 1
+    st := make(map[string]string)
+    st["n"] = "0"
+    while true {
+        c := accept(srv)
+        if c <= 0 { continue }
+        socket_timeout(c, 10000)
+        req := fake_read(c)
+        if req != "" { write(c, fake_route(st, req)) }
+        close(c)
+    }
+}
+
+// --- helpers ------------------------------------------------------------------
+
+// fake_field GETs one m365/tasks record and returns a field unquoted.
+func fake_field(base, id, field) {
+    stt, body, err := http_request("GET",
+        base + "/v1/store/m365/tasks/" + id, []string{}, "")
+    if err != "" || stt != 200 { return "" }
+    v, e := json_get(body, ".record" + field)
+    if e != "" { return "" }
+    return parse(v, "")
+}
+
+func fake_post(base, ref, doc) {
+    _, _, _ = http_request("POST", base + "/v1/store/" + ref,
+        []string{"Content-Type: application/json"}, doc)
+}
+
+// raw store-API record delete — no tombstone, the case the safety net
+// exists for.
+func fake_del(base, ref, id) {
+    _, _, _ = http_request("DELETE", base + "/v1/store/" + ref + "/" + id,
+        []string{}, "")
+}
+
+// _mtime of the sync/tombstones doc whose own .id is docid, on one side;
+// -1 when absent.
+func fake_tomb_mt(base, docid) {
+    stt, body, err := http_request("GET",
+        base + "/v1/store/sync/tombstones?limit=500", []string{}, "")
+    if err != "" || stt != 200 { return -1 }
+    i := 0
+    while true {
+        rv, re := json_get(body, ".records[" + str(i) + "]")
+        if re != "" { break }
+        iv, ie := json_get(rv, ".id")
+        if ie == "" && parse(iv, "") == docid {
+            mv, me := json_get(rv, "._mtime")
+            if me == "" { return parse_int(trim(mv)) }
+            return -1
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+func main() {
+    ready := make(chan int)
+    go fake_bkn(18995, ready)
+    go fake_bkn(18996, ready)
+    r1 := <-ready
+    r2 := <-ready
+    assert(r1 == 1 && r2 == 1, "both fake bkn servers listening")
+
+    sync_local = "http://127.0.0.1:18995"
+    sync_local_tok = "t"
+    sync_remote = "http://127.0.0.1:18996"
+    sync_remote_tok = "t"
+    refs := []string{"m365/tasks"}
+
+    // mtimes strictly ordered in the past: original copy, the delete
+    // marker, then the peer's edit-after-delete.
+    base := now_ms()
+    t0 := base - 60000
+    t1 := base - 30000
+    t2 := base - 10000
+
+    // 1. seed x1@t0 locally; two passes converge it and baseline both
+    //    manifests (issue repro step 1).
+    fake_post(sync_local, "m365/tasks",
+        "{\"id\":\"x1\",\"title\":\"v1\",\"_mtime\":" + str(t0) + "}")
+    sync_pass_once(refs)
+    sync_pass_once(refs)
+    assert_eq_str(fake_field(sync_remote, "x1", ".title"), "v1",
+        "seed converged to remote")
+
+    // 2. documented delete on this home — tombstone t1 then DELETE, no
+    //    sync yet (issue repro step 2).
+    fake_post(sync_local, "sync/tombstones",
+        "{\"ref\":\"m365/tasks\",\"id\":\"m365/tasks|x1\",\"_mtime\":" +
+        str(t1) + "}")
+    fake_del(sync_local, "m365/tasks", "x1")
+
+    // 3. the peer's honest edit-after-delete is already on the remote —
+    //    the state a synced second home leaves behind (issue step 4).
+    fake_post(sync_remote, "m365/tasks",
+        "{\"id\":\"x1\",\"title\":\"EDITED\",\"_mtime\":" + str(t2) + "}")
+
+    // 4. the regression: the live tombstone t1 explains the local
+    //    disappearance (baseline copy t0 < t1), so no fresh marker may be
+    //    written — the newer remote copy survives tomb_wins and is pulled
+    //    back (documented resurrection). Before the fix a marker stamped
+    //    ~now killed the remote copy and the local edit was lost on every
+    //    device.
+    sync_pass_once(refs)
+    assert_eq_str(fake_field(sync_local, "x1", ".title"), "EDITED",
+        "edit-after-delete survivor pulled back, not destroyed")
+    assert_eq_str(fake_field(sync_remote, "x1", ".title"), "EDITED",
+        "remote copy of survivor intact")
+    assert_eq_int(fake_tomb_mt(sync_remote, "m365/tasks|x1"), t1,
+        "no fresh marker overwrote the covering tombstone")
+    assert_eq_int(fake_tomb_mt(sync_local, "m365/tasks|x1"), t1,
+        "local tombstone untouched")
+
+    // 5. control: a raw store-API DELETE with NO tombstone still
+    //    propagates through the safety net.
+    fake_post(sync_local, "m365/tasks",
+        "{\"id\":\"y1\",\"title\":\"doomed\",\"_mtime\":" + str(t0) + "}")
+    sync_pass_once(refs)
+    assert_eq_str(fake_field(sync_remote, "y1", ".title"), "doomed",
+        "control record converged")
+    fake_del(sync_local, "m365/tasks", "y1")
+    sync_pass_once(refs)
+    assert(fake_field(sync_remote, "y1", ".title") == "",
+        "raw local delete propagated to remote")
+    assert(fake_field(sync_local, "y1", ".title") == "",
+        "raw local delete stayed deleted locally")
+
+    // 6. control: a stale tombstone must NOT excuse a raw delete of a
+    //    NEWER copy — x1 now sits @t2 on both sides under live tombstone
+    //    t1 < t2, so its unexplained local disappearance still gets a
+    //    fresh marker and the remote copy dies (the #95-mirror case the
+    //    naive "any live tombstone excuses" fix would have lost).
+    fake_del(sync_local, "m365/tasks", "x1")
+    sync_pass_once(refs)
+    assert(fake_field(sync_remote, "x1", ".title") == "",
+        "raw delete of tombstone-survivor propagated to remote")
+    assert(fake_field(sync_local, "x1", ".title") == "",
+        "raw delete of tombstone-survivor stayed deleted")
+    assert(fake_tomb_mt(sync_remote, "m365/tasks|x1") > t2,
+        "fresh marker stamped past the deleted copy reached remote")
+
+    // 7. the marker converged — a follow-up pass changes nothing.
+    sync_pass_once(refs)
+    assert(fake_field(sync_remote, "x1", ".title") == "",
+        "delete stable after follow-up sync")
+
+    test_summary()
+}

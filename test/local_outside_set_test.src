@@ -1,0 +1,141 @@
+// local_outside_set_test.src — regression test for issue #210: once
+// the sync set is pinned (--collections or sync_collections), a local
+// collection holding rows but absent from the set must be named in a
+// hint instead of silently never syncing. local_refs_outside_set does
+// the diff: count>0 local refs not in the set, sync/tombstones excluded
+// (it syncs unconditionally), dead probe -> empty.
+//
+// One in-process fake bkn serving GET /v1/collections. Run via
+// test/run.sh.
+
+// fake_read accumulates one HTTP request: headers through CRLFCRLF, then
+// exactly Content-Length body bytes (same helper shape as
+// discovery_mine_test.src — test files compose separately).
+func fake_read(fd) (req) {
+    buf := ""
+    while index(buf, "\r\n\r\n") < 0 {
+        c := read(fd)
+        if c == "" { return "" }
+        buf = buf + c
+    }
+    he := index(buf, "\r\n\r\n")
+    head := substr(buf, 0, he)
+    lh := to_lower(head)
+    cl := 0
+    p := index(lh, "content-length:")
+    if p >= 0 {
+        i := p + 15
+        while i < len(lh) && substr(lh, i, i + 1) == " " { i = i + 1 }
+        n := 0
+        while i < len(lh) {
+            ch := substr(lh, i, i + 1)
+            if ch < "0" || ch > "9" { break }
+            n = n * 10 + parse_int(ch)
+            i = i + 1
+        }
+        cl = n
+    }
+    body := substr(buf, he + 4, len(buf))
+    while len(body) < cl {
+        c := read(fd)
+        if c == "" { break }
+        body = body + c
+    }
+    return head + "\r\n\r\n" + body
+}
+
+// One accept loop; body is the canned /v1/collections answer, every
+// other route 404s. ready <- 1 once listen() has bound.
+func fake_coll_srv(port, ready, body) {
+    srv := listen(port)
+    if srv <= 0 { return }
+    ready <- 1
+    while true {
+        c := accept(srv)
+        if c <= 0 { continue }
+        socket_timeout(c, 10000)
+        req := fake_read(c)
+        if req == "" { close(c)  continue }
+        le := index(req, "\r\n")
+        line := substr(req, 0, le)
+        sp1 := index(line, " ")
+        rest := substr(line, sp1 + 1, len(line))
+        sp2 := index(rest, " ")
+        path := substr(rest, 0, sp2)
+        q := index(path, "?")
+        if q >= 0 { path = substr(path, 0, q) }
+        out := "{\"ok\":false,\"error\":{\"message\":\"no such route\",\"type\":\"not_found\"}}"
+        status := "404 Not Found"
+        if path == "/v1/collections" {
+            status = "200 OK"
+            out = body
+        }
+        write(c, "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " +
+            str(len(out)) + "\r\nConnection: close\r\n\r\n" + out)
+        close(c)
+    }
+}
+
+func main() {
+    ready := make(chan int)
+    // local collections: m365/tasks(3, in set), m365/notes(1, outside),
+    // m365/empty(0, outside but no rows), m365/nocount(no count field),
+    // sync/tombstones(9, infrastructure — always synced).
+    local_body := "{\"ok\":true,\"count\":5,\"collections\":[" +
+        "{\"ref\":\"m365/empty\",\"count\":0}," +
+        "{\"ref\":\"m365/nocount\"}," +
+        "{\"ref\":\"m365/notes\",\"count\":1}," +
+        "{\"ref\":\"m365/tasks\",\"count\":3}," +
+        "{\"ref\":\"sync/tombstones\",\"count\":9}]}"
+    go fake_coll_srv(18996, ready, local_body)
+    r1 := <-ready
+    assert(r1 == 1, "fake local collections server listening")
+
+    // run.sh shares one MACHIN_365_HOME across test files — an earlier
+    // test may have left sync_collections set; pin it explicitly.
+    c := load_config()
+    c.sync_collections = "m365/tasks,sync/tombstones"
+    assert(save_config(c) == 0, "pin sticky sync_collections")
+
+    sync_local = "http://127.0.0.1:18996"
+    sync_local_tok = "t"
+    sync_remote = "http://127.0.0.1:18997" // nothing listens — unused here
+    sync_remote_tok = "t"
+
+    set := parse_coll_list("m365/tasks,sync/tombstones")
+    miss := local_refs_outside_set(set)
+    assert_eq_int(len(miss), 1, "only the non-empty outside ref named")
+    assert(has_ref(miss, "m365/notes"), "m365/notes outside the set")
+    assert(!has_ref(miss, "m365/tasks"), "in-set ref not named")
+    assert(!has_ref(miss, "m365/empty"),
+        "zero-count scaffolding does not nag (#210)")
+    assert(!has_ref(miss, "m365/nocount"),
+        "missing-count ref not named")
+    assert(!has_ref(miss, "sync/tombstones"),
+        "tombstones sync unconditionally — never 'outside'")
+
+    // the configured-set path still returns exactly the configured refs
+    refs, discovered := discover_refs("")
+    assert(!discovered, "sync_collections set -> not auto-discovery")
+    assert_eq_int(len(refs), 2, "configured set returned unchanged")
+    assert(has_ref(refs, "m365/tasks"), "configured ref kept")
+
+    // an explicit --collections list gets the same outside-set diff
+    miss2 := local_refs_outside_set(parse_coll_list("m365/tasks"))
+    assert_eq_int(len(miss2), 1, "explicit set names the same outsider")
+    assert(has_ref(miss2, "m365/notes"), "m365/notes outside explicit set")
+
+    // a dead local probe must not break ref resolution nor name anything
+    sync_local = "http://127.0.0.1:18999"
+    miss3 := local_refs_outside_set(set)
+    assert_eq_int(len(miss3), 0, "dead local probe names nothing")
+    refs3, d3 := discover_refs("")
+    assert(!d3, "dead probe keeps the configured path")
+    assert_eq_int(len(refs3), 2, "configured refs survive dead probe")
+
+    // leave the shared test home's sticky set clear for later tests
+    c.sync_collections = ""
+    assert(save_config(c) == 0, "clear sticky sync_collections")
+
+    test_summary()
+}

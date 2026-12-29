@@ -173,7 +173,27 @@ func write_desktop_file(id, app, bin) {
     body = body + "Environment=MACHIN_365_HOME=" + suite_home() + "\n"
     bp := env("MACHIN_365_BKN_PORT")
     if bp != "" { body = body + "Environment=MACHIN_365_BKN_PORT=" + bp + "\n" }
-    body = body + "Icon=" + write_icon(id) + "\n"
+    ic := app_icon_svg(id)
+    if ic != "" {
+        // hicolor/scalable/apps: the freedesktop lookup every desktop
+        // follows, so Icon= resolves by bare name. The svg is not
+        // namespaced per suite home — icons are content-identical
+        // across homes, so last write winning is correct, and uninstall
+        // deliberately leaves the file behind for the same reason.
+        xdg := env("XDG_DATA_HOME")
+        if xdg == "" { xdg = env("HOME") + "/.local/share" }
+        idir := xdg + "/icons/hicolor/scalable/apps"
+        system("mkdir -p '" + idir + "'")
+        write_file(idir + "/machin-365-" + id + ".svg", ic)
+        // Writing the svg does not bump the hicolor root's mtime, and a
+        // stale icon-theme.cache newer than that root shadows the scan —
+        // icons then resolve to nothing even though the files are right.
+        // Touching the root invalidates any stale cache per the spec.
+        system("touch '" + xdg + "/icons/hicolor'")
+        body = body + "Icon=machin-365-" + id + "\n"
+    } else {
+        body = body + "Icon=applications-science\n"
+    }
     // ties the app's open window to this entry, so the dock and the window
     // switcher show the same icon (the window class is the binary's name)
     body = body + "StartupWMClass=" + app.bin + "\n"
@@ -299,6 +319,25 @@ func install_bin(id, app, src) (code) {
     return code
 }
 
+// install_current reports whether a bare `install <id>` would only
+// rewrite what is already there: the registry records this app at the
+// catalog version and the installed binary is byte-identical to the
+// release asset. Release installs are exact copies of the asset, so the
+// sha256 compare is precise — a --bin dev build or an edited binary
+// differs and correctly falls through to a real reinstall. An asset
+// without a published checksum cannot be verified and also falls
+// through (#192).
+func install_current(id, app, asset) {
+    if asset.sha256 == "" { return false }
+    reg := load_registry()
+    t, inst := find_installed(reg, id)
+    if !inst || t.version != app.version { return false }
+    dst := t.bin
+    if dst == "" { dst = app_bin_dir(id) + "/" + app.bin }
+    if file_size(dst) <= 0 { return false }
+    return to_hex(sha256_bytes(read_file_bytes(dst))) == asset.sha256
+}
+
 func install_asset(id, app, asset) (code) {
     code = 0
     tmp := suite_home() + "/.dl-" + id
@@ -404,7 +443,26 @@ func cmd_install(a) (code) {
     j := 0
     while j < len(app.assets) {
         if app.assets[j].platform == want {
-            return install_asset(id, app, app.assets[j])
+            asset := app.assets[j]
+            // Same-version re-run on release-identical bytes is a no-op
+            // (#192): skip the download and the binary/.desktop/registry
+            // rewrite entirely. --bin stays unconditional above, and a
+            // dev build or missing binary falls through to a real install.
+            if install_current(id, app, asset) {
+                // The bytes are current, but the .desktop entry is cheap
+                // convergence, not part of the #192 download skip: a
+                // machin-365 upgrade that changes how entries are written
+                // (icons, namespacing) must reach already-current apps on
+                // the next install run, not only on app upgrades.
+                reg := load_registry()
+                t, inst := find_installed(reg, id)
+                dst := t.bin
+                if !inst || dst == "" { dst = app_bin_dir(id) + "/" + app.bin }
+                write_desktop_file(id, app, dst)
+                println("already installed " + app.name + " " + app.version)
+                return 0
+            }
+            return install_asset(id, app, asset)
         }
         j = j + 1
     }
@@ -623,7 +681,12 @@ func cmd_catalog(a) (code) {
         ai = ai + 1
     }
     if refresh {
-        if catalog_refresh() != 0 { return 1 }
+        // A failed refresh must not withhold the listing — the snapshot/
+        // bundled catalog is what --refresh would override, not a
+        // prerequisite (#219). The warning is already on stderr; keep its
+        // exit code so scripts still detect the failed fetch, the way
+        // `sync` reports an incomplete pass without hiding the results.
+        code = catalog_refresh()
     }
     cat := load_catalog()
     r := load_registry()

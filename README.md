@@ -30,6 +30,10 @@ Every app is **offline-first** — it works fully on local data and syncs when a
 server is configured. The suite itself is a single small native binary written
 in [MFL](https://github.com/javimosch/machin).
 
+**Website:** <https://javimosch.github.io/machin-365/>
+
+Docs: [vision](docs/VISION.md) · [north star](docs/NORTH-STAR.md) · [roadmap](docs/ROADMAP.md).
+
 ## Install
 
 ```sh
@@ -39,7 +43,13 @@ machin-365 catalog                  # apps in the catalog + install state
 machin-365 install tasks            # release asset, or:
 machin-365 install tasks --bin ./build/machin-tasks   # local build
 machin-365 run tasks                # launch (also in your OS app menu)
+machin-365 install sheets           # lists and budgets (early version)
+machin-365 run sheets               # or: machin-365 run sheets file.xlsx
 ```
+
+Already installed? Update the suite (`machin-365 update`) so its app list
+includes Sheets. [Sheets](https://github.com/javimosch/machin-sheets) keeps its
+work in the files you save; it does not use the suite's storage or sync.
 
 Or build from source (needs `machin` on PATH):
 
@@ -180,9 +190,11 @@ a live tombstone already condemns keep their epoch-0 read, so deletes
 still win over ambiguous unstamped writes. A value in the epoch-seconds range (~1e9–1e10,
 what `date +%s` or `time.time()` produce) is not a plausible ms
 timestamp, so sync reads it as seconds and scales it ×1000 rather than
-letting it lose every comparison as "ancient"; each pass prints a
-one-line warning when it sees them, so mixed-unit writers surface
-instead of diverging. `_mtime` is trusted only up to a skew horizon of
+letting it lose every comparison as "ancient" — and persists the scaled
+value whenever it writes the doc (or re-POSTs it on fetch when the merge
+has nothing to write), so the stored stamp converges to ms instead of
+re-warning every pass; each pass prints a one-line warning when it sees
+them, so mixed-unit writers surface instead of diverging. `_mtime` is trusted only up to a skew horizon of
 **15 minutes** past now: a stamp beyond that (client clock skew, a unit
 bug writing µs/ns) is rewritten to the current time when sync writes
 the doc, and reads treat it as the horizon — a poisoned future timestamp
@@ -195,17 +207,53 @@ second invocation (including a second `--watch`) fails fast with `sync
 already running (pid N)`; the `.sync.lock` dir in the suite home is
 reclaimed automatically when its holder dies.
 
+When two sides hold the same `_mtime` but different content — the
+signature of a write path that never refreshed the stamp, like a raw
+`PATCH` against the bkn API — sync does not call it `same`. It compares
+a content fingerprint (the doc minus `_mtime`, its id, and tenancy
+stamps) against the fingerprint recorded for that record at the end of
+the last pass: whichever side still matches the last-synced content is
+untouched, so the side that actually changed wins and the edit
+propagates. If BOTH sides changed, the higher fingerprint wins —
+deterministic, so every client resolves the tie identically — and the
+pass prints a warning naming the count, since one edit had to be
+discarded. Fingerprints live in the remote sync manifest (format v3);
+baselines written before v3 have none and fall back to the
+fingerprint-winner rule until the next pass re-stamps them.
+
 Which collections sync is sticky configuration: `--collections a/b,c/d` is
 remembered in `config.json` (`sync_collections`) on first use, and
 `config set sync_collections a/b,c/d` sets it explicitly — either way bare
-`sync` / `sync --watch` keep working without retyping the list. Refs must be
+`sync` / `sync --watch` keep working without retyping the list. The flag
+replaces the whole stored set: when the new list differs, sync prints the
+set it replaced (`sync_collections was … — now …`), so a one-off
+`--collections` cannot silently drop configured collections — to add one,
+keep the others in the list. Refs must be
 `ns/coll` with `[a-z0-9_-]` segments — a malformed entry is rejected with
 exit 2 and never persisted, and the list is only saved after a pass
 completes without call failures.
 With no configured set, sync probes `GET /v1/collections` on the local bkn —
 collections that exist only on the remote are not auto-synced (on a
-shared server the remote list includes other tenants' collections), so
-add them explicitly via `--collections` or `config set sync_collections`.
+shared server the remote list includes other tenants' collections).
+The exception is collections that verifiably belong to the caller:
+the remote probe's per-collection `count` is scoped to rows the token
+can read, but readability is not ownership (a public-read collection
+counts for every tenant), so sync fetches sample rows per candidate
+and auto-adopts a remote-only collection into the sync set only when
+EVERY sampled row carries the caller's org/owner stamp — joining an
+org or signing in on a second device then just works (`auto-adopted N
+remote collection(s) probably yours: m365/tasks(2), …`). The adoption
+is re-evaluated each pass and never written to `sync_collections`.
+Candidates that pass the single-row check but not the all-rows one —
+and every other remote-only collection — still need an explicit
+`--collections` or `config set sync_collections`; when the local store
+discovered nothing at all (new device, post-`service reset`), sync
+prints a ready-to-run hint naming the probably-yours remainder. And if a synced
+collection turns out read-only on the remote (public read,
+admin-only writes — discovered refs included), pull-echo push-backs —
+a pulled doc re-stamped `_mtime` — are skipped instead of failing
+every pass; only writes that would actually change remote content
+still fail.
 
 **Deletes propagate via tombstones**: before deleting a synced doc, the app
 POSTs `{"ref":"ns/coll","id":"ns/coll|<id>","_mtime":T}` (`T` =
@@ -219,7 +267,8 @@ delete) wins and the record survives. Legacy tombstones written with a
 bare target `.id` are still honoured and are rewritten to the compound id
 on each sync pass. Apps that skip the tombstone will see deletes
 resurrect — tombstone first, then delete. As a safety net, sync keeps
-manifests of last-seen ids on both sides per account+endpoint identity
+manifests of last-seen ids and `_mtime`s on both sides per
+account+endpoint identity
 (`sync-manifest.<key>.txt` / `sync-remote-manifest.<key>.txt`, so an
 account/org switch parks the old baseline instead of discarding it) and
 writes the missing tombstone markers itself when a synced record
@@ -233,8 +282,10 @@ partial, pushes and pulls for that collection are skipped until a
 complete fetch succeeds — a record missing from a partial view is
 unseen, not absent, so reconciling on it would overwrite newer copies
 on the other side. The one exception is the private-admin refusal on
-an undeclared collection, which counts as confirmed-absent and keeps
-first-sync self-provisioning working. `service reset` clears
+an undeclared collection, which counts as confirmed-absent for
+auto-discovered refs and keeps first-sync self-provisioning working;
+a ref named explicitly via `--collections`/`sync_collections` fails
+the pass with the server's refusal instead of a silent skip. `service reset` clears
 every identity's manifest so a wiped store is restored from remote
 rather than deleted everywhere.
 
@@ -262,7 +313,12 @@ $MACHIN_365_HOME (default ~/.local/share/machin-365)
 ```
 
 Installed apps also get a `.desktop` entry, so they appear in the OS app
-menu — no custom launcher needed. Entries launch through `machin-365 run`
+menu — no custom launcher needed. Each app carries its own icon: one
+hand-drawn SVG per app lives in `icons/<id>.svg`, is embedded at build time
+and written to the hicolor theme at install time (`Icon=machin-365-<id>`);
+apps without a drawn icon get a generic tile rather than a stock fallback.
+Re-running `install` on an already-current app still rewrites the entry, so
+icon and entry improvements reach installed apps without an app upgrade. Entries launch through `machin-365 run`
 (service autostart included) with `MACHIN_365_HOME` baked in, and are
 namespaced per suite home so multiple homes can coexist. Entries from a
 non-default home carry the home's basename (or a hash when the basename

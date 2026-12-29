@@ -349,8 +349,10 @@ func cmd_auth_login(a) (code) {
     // re-login scoped when the choice is unambiguous — the org this config
     // already used, or the account's only org. Several orgs need --org.
     picked := ""
+    myorgs := []string{}
+    mok := false
     if org == "" {
-        myorgs, mok := auth_my_orgs(server, lr.tokens.access_token)
+        myorgs, mok = auth_my_orgs(server, lr.tokens.access_token)
         if mok {
             prev := load_config().org
             if prev != "" && has_ref(myorgs, prev) {
@@ -396,6 +398,7 @@ func cmd_auth_login(a) (code) {
         note := ""
         if picked != "" { note = " (auto-selected — --org overrides)" }
         println("org: " + org + note)
+        auth_login_org_note(org, myorgs, picked)
     }
     return code
 }
@@ -422,6 +425,37 @@ func default_org_slug(email) {
     if out == "" { out = "user" }
     if len(out) > 24 { out = substr(out, 0, 24) }
     return "u-" + out + "-" + to_hex(rand_bytes(2))
+}
+
+// auth_signup_recovery prints the way out of a signup dead end (#202),
+// shared by register's 409 and the org-create failure after a successful
+// register: the account already exists server-side — 'auth login' signs
+// in, 'auth org create' makes it its own org, or an org admin runs
+// 'auth member add' to join it to theirs. lead names what already
+// happened ("account X was registered" / "an account for X already
+// exists"); org "" falls back to the <slug>/<org> placeholders.
+// member_hint adds the admin-invite line — only when the org in play
+// exists server-side, since member add needs a real org to join.
+// org_taken means org create just 409'd on this slug: echoing it back as
+// the self-serve fix would fail the same way (#209), so the line points
+// at a fresh slug instead.
+func auth_signup_recovery(email, org, lead, member_hint, org_taken) {
+    slug := "<slug>"
+    if org != "" { slug = org }
+    if org_taken {
+        eprintln("machin-365: " + lead + " — 'auth login' signs in," +
+            " then 'auth org create <new-slug>' gives it an org" +
+            " ('" + slug + "' is taken — pick a different slug)")
+    } else {
+        eprintln("machin-365: " + lead + " — 'auth login' signs in," +
+            " then 'auth org create " + slug + "' gives it an org")
+    }
+    if member_hint {
+        join := "<org>"
+        if org != "" { join = org }
+        eprintln("machin-365: or an org admin runs: auth member add " +
+            join + " " + email)
+    }
 }
 
 // auth signup: POST /v1/auth/register (BKN_OPEN_SIGNUP deployments) →
@@ -462,7 +496,16 @@ func cmd_auth_signup(a) (code) {
         return 1
     }
     if st != 200 {
-        eprintln("machin-365: signup failed: " + auth_errnote(st, resp))
+        note := auth_errnote(st, resp)
+        eprintln("machin-365: signup failed: " + note)
+        // Register's conflict is the sibling dead end of the org-create
+        // one below (#202): the account already exists — partial signup,
+        // an API-side register, or a forgotten earlier attempt — and the
+        // bare 409 leaves 'auth login' undiscoverable.
+        if st == 409 || contains(note, "already exists") {
+            auth_signup_recovery(email, org,
+                "an account for " + email + " already exists", true, false)
+        }
         return 1
     }
     rr := parse(resp, LoginResp{})
@@ -485,15 +528,15 @@ func cmd_auth_signup(a) (code) {
         note := auth_errnote(st, resp)
         eprintln("machin-365: org create failed: " + note)
         // The register call already succeeded — the account exists even
-        // though nothing was stored. Say so, and point at the way in: an
-        // org admin can add the user to their org, or the user can create
-        // their own with `auth org create` (no admin needed).
-        eprintln("machin-365: account " + email + " was registered — 'auth login' signs in," +
-            " then 'auth org create <slug>' gives it an org")
-        if contains(note, "already exists") {
-            eprintln("machin-365: to join '" + org + "' instead, an org admin runs:" +
-                " auth member add " + org + " " + email)
-        }
+        // though nothing was stored. Say so, and point at the way in:
+        // shared with register's 409 so both dead ends tell the same
+        // story. The member-add hint only prints when the slug is taken —
+        // the org has to exist for an admin to add anyone to it — and the
+        // same condition means the slug cannot be echoed back as the
+        // org-create fix: it is the one that just failed (#209).
+        taken := contains(note, "already exists")
+        auth_signup_recovery(email, org,
+            "account " + email + " was registered", taken, taken)
         return 1
     }
 

@@ -88,12 +88,18 @@ func cmd_service_install(a) (code) {
     // a rejected install leaves the suite exactly as it was.
     oldb := read_file_bytes(bkn_bin())
     had_old := file_size(bkn_bin()) > 0
-    // --latest that fetched the bytes already installed means the release
-    // channel has nothing newer — report up-to-date instead of rewriting
-    // identical bytes and bouncing the service for nothing.
-    if latest && had_old && len(b) == len(oldb) &&
+    // Identical bytes mean nothing to install: --latest that fetched what
+    // is already installed has nothing newer on the release channel, and
+    // a bare install resolving to bin/bkn IS the installed binary. Report
+    // up-to-date instead of rewriting identical bytes and bouncing the
+    // running service for nothing (#188).
+    if (latest || src == bkn_bin()) && had_old && len(b) == len(oldb) &&
         to_hex(sha256_bytes(b)) == to_hex(sha256_bytes(oldb)) {
-        println("bkn is already " + flabel + " — nothing to do")
+        if latest {
+            println("bkn is already " + flabel + " — nothing to do")
+        } else {
+            println("bkn is already installed — nothing to do")
+        }
         return code
     }
     if write_bkn_bin(b) != 0 {

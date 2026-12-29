@@ -1,0 +1,101 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin:0; background:#e8e4db; font-family: system-ui, sans-serif; padding:24px; display:flex; flex-wrap:wrap; gap:24px }
+.screen { width:880px; background:#f4f1ea; border-radius:10px; box-shadow:0 4px 18px rgba(0,0,0,.25); overflow:hidden }
+.screen h4 { margin:0; padding:8px 14px; background:#2f5d3a; color:#fff; font-weight:600; font-size:14px }
+.body { height:520px; position:relative; display:flex; flex-direction:column }
+.toolbar { display:flex; align-items:center; gap:8px; padding:8px 12px; background:#efeadd; border-bottom:1px solid #ddd3c0; font-size:13px }
+.btn { background:#fff; border:1px solid #c9bfa8; border-radius:6px; padding:4px 12px; font-size:13px; color:#333 }
+.btn.primary { background:#2f5d3a; color:#fff; border-color:#2f5d3a }
+.btn.armed { background:#2f5d3a; color:#fff }
+.page { background:#fff; width:430px; height:560px; margin:18px auto; box-shadow:0 2px 10px rgba(0,0,0,.18); position:relative; padding:36px 40px; box-sizing:border-box; font-size:9px; color:#222 }
+.page h1 { font-size:13px; margin:0 0 10px }
+.page p { margin:0 0 8px; line-height:1.5 }
+.statusbar { padding:6px 12px; font-size:12px; color:#6b6353; border-top:1px solid #ddd3c0; background:#efeadd }
+.sigline { margin-top:60px; border-bottom:1px solid #000; width:180px }
+.sigbox { position:absolute; border:1.5px dashed #2f5d3a; border-radius:4px; background:rgba(47,93,58,.05) }
+.squig { position:absolute }
+.hint { position:absolute; bottom:46px; left:0; right:0; text-align:center; font-size:12px; color:#2f5d3a }
+.empty-center { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; color:#6b6353 }
+.dropzone { border:2px dashed #c9bfa8; border-radius:10px; padding:36px 60px; text-align:center; font-size:14px }
+.modal-shade { position:absolute; inset:0; background:rgba(40,35,25,.45); display:flex; align-items:center; justify-content:center }
+.modal { background:#f4f1ea; width:520px; border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,.35); overflow:hidden }
+.modal .tabs { display:flex; gap:0; border-bottom:1px solid #ddd3c0 }
+.modal .tab { padding:8px 18px; font-size:13px; color:#6b6353 }
+.modal .tab.on { color:#2f5d3a; font-weight:600; border-bottom:2px solid #2f5d3a }
+.pad { margin:16px; height:170px; background:#fff; border:1px solid #c9bfa8; border-radius:6px; position:relative; overflow:hidden }
+.pad .crosshair { position:absolute; inset:0; background-image:linear-gradient(#eee 1px,transparent 1px),linear-gradient(90deg,#eee 1px,transparent 1px); background-size:24px 24px }
+.modal-actions { display:flex; justify-content:flex-end; gap:8px; padding:0 16px 16px }
+.erricon { font-size:34px }
+.small { font-size:12px; color:#6b6353 }
+.ev { font-family:ui-monospace,monospace; font-size:11px; background:#fff; border:1px solid #ddd3c0; border-radius:6px; margin:14px; padding:12px; color:#444 }
+</style></head><body>
+
+<!-- 1. empty state -->
+<div class="screen"><h4>1 · Empty state — no document open</h4><div class="body">
+<div class="toolbar"><span class="btn primary">Open PDF…</span><span style="flex:1"></span><span class="small">machin-sign 0.1</span></div>
+<div class="empty-center">
+<div class="dropzone">Drop a PDF here<br><span class="small">or use Open PDF — the file stays on this computer</span></div>
+<div class="small">Recent: quote-march.pdf · lease-2026.pdf</div>
+</div>
+<div class="statusbar">Nothing leaves this machine. Signing adds pages to the file — the original is never overwritten.</div>
+</div></div>
+
+<!-- 2. signing view -->
+<div class="screen"><h4>2 · Signing — placed signature, page 1 of 1</h4><div class="body">
+<div class="toolbar"><span class="btn">Open…</span><span class="btn">‹</span><span style="font-size:12px">1 / 1</span><span class="btn">›</span><span style="flex:1"></span><span class="btn armed">✍ Place signature</span><span class="btn">Save as…</span></div>
+<div class="page"><h1>CONTRACTOR AGREEMENT</h1><p>This agreement is made between the undersigned parties.</p><p>1. Scope of work. The contractor shall deliver the work described herein.<br>2. Payment. Net 30 days from invoice.</p><p style="margin-top:26px">Signed:</p>
+<div class="sigline"></div>
+<div class="sigbox" style="left:56px;top:232px;width:150px;height:52px">
+<svg class="squig" width="146" height="48" viewBox="0 0 146 48"><path d="M4 30 C 14 6, 30 4, 38 24 S 60 44, 72 20 S 100 2, 112 26" stroke="#272a70" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M6 44 L 104 44" stroke="#272a70" stroke-width="2" stroke-linecap="round"/><path d="M120 24 c 6 -10, 14 -10, 16 0 s 10 8, 10 8" stroke="#a02020" stroke-width="1.6" fill="none"/></svg>
+</div>
+</div>
+<div class="hint">drag the signature to adjust · click ✍ again to redraw</div>
+<div class="statusbar">contract.pdf — signature placed. Save as writes contract-signed.pdf; the original file is not touched.</div>
+</div></div>
+
+<!-- 3. signature pad -->
+<div class="screen"><h4>3 · Signature pad — draw once, reuse across documents</h4><div class="body">
+<div class="toolbar"><span class="btn">Open…</span><span style="flex:1"></span><span class="btn armed">✍ Place signature</span><span class="btn">Save as…</span></div>
+<div style="flex:1;position:relative">
+<div class="modal-shade"><div class="modal">
+<div class="tabs"><span class="tab on">Draw</span><span class="tab">Type your name</span></div>
+<div class="pad"><div class="crosshair"></div>
+<svg width="100%" height="100%" viewBox="0 0 480 170" preserveAspectRatio="none"><path d="M60 100 C 90 30, 130 20, 150 80 S 210 140, 240 70 S 320 20, 350 90" stroke="#272a70" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M64 130 L 330 130" stroke="#272a70" stroke-width="2.4"/></svg>
+</div>
+<div class="modal-actions"><span class="btn">Clear</span><span class="btn primary">Use this signature</span></div>
+<div class="small" style="padding:0 16px 12px">Kept on this computer only — reused next time, editable anytime.</div>
+</div></div>
+</div>
+<div class="statusbar">Draw with the mouse. Typed names render in a handwriting style.</div>
+</div></div>
+
+<!-- 4. error state -->
+<div class="screen"><h4>4 · Error state — a PDF the first version cannot write</h4><div class="body">
+<div class="toolbar"><span class="btn primary">Open PDF…</span></div>
+<div class="empty-center">
+<div style="text-align:center;max-width:520px">
+<div class="erricon">⚠</div>
+<p style="font-size:14px;color:#333;margin:8px 0"><b>scan-final.pdf uses a compressed structure this version cannot sign.</b></p>
+<p class="small" style="line-height:1.6">Nothing was modified. This usually comes from print-to-PDF pipelines. Re-saving the file from LibreOffice or any viewer ("print → save as PDF") rewrites it in a form machin-sign can handle.</p>
+<p><span class="btn">Open a different file</span></p>
+</div>
+</div>
+<div class="statusbar">Errors say what happened and what to do — never a bare failure.</div>
+</div></div>
+
+<!-- 5. verify view -->
+<div class="screen"><h4>5 · Verify — what this signature is worth, said honestly</h4><div class="body">
+<div class="toolbar"><span class="btn">Open…</span><span style="flex:1"></span><span class="btn">Save as…</span></div>
+<div class="ev">contract-signed.pdf<br>
+signed by:  Javier (drawn signature)<br>
+when:       2026-12-21 14:32 local<br>
+page:       1, placed at x 70 y 250<br>
+original:   sha256 c2f5b1… — the original bytes are intact inside this file<br>
+final:      sha256 9d3aa0…<br><br>
+This is a simple electronic signature — proof of intent, like a scan of a
+hand-signed page. It is not a qualified signature (eIDAS QES) and does not
+replace one where the law requires it.</div>
+<div class="statusbar">The evidence is the hash chain — the original document bytes are provably unchanged inside the signed file.</div>
+</div></div>
+
+</body></html>
