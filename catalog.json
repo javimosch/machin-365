@@ -118,13 +118,13 @@
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.2.1/machin-drive-linux-amd64",
-          "sha256": "70cf53d8dac599846738e9518f1fb7e4ac6cd9309bf1fff1634333e20d9902ca"
+          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.3.0/machin-drive-linux-amd64",
+          "sha256": "f8853f668db0876df77daa64509c1beda2f049fde163229b18fe4a2a7ac39b6c"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.2.1/machin-drive-linux-arm64",
-          "sha256": "ee62882587cb3a293672dcde942a3fdb9cbbc3c0b38de2514c0557ba169655b7"
+          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.3.0/machin-drive-linux-arm64",
+          "sha256": "190686a6cf6933fb5461df368999f8843dd925f76e17dd4ab8bd16299e201949"
         }
       ]
     }

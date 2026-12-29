@@ -171,6 +171,11 @@ func write_desktop_file(id, app, bin) {
         idir := xdg + "/icons/hicolor/scalable/apps"
         system("mkdir -p '" + idir + "'")
         write_file(idir + "/machin-365-" + id + ".svg", ic)
+        // Writing the svg does not bump the hicolor root's mtime, and a
+        // stale icon-theme.cache newer than that root shadows the scan —
+        // icons then resolve to nothing even though the files are right.
+        // Touching the root invalidates any stale cache per the spec.
+        system("touch '" + xdg + "/icons/hicolor'")
         body = body + "Icon=machin-365-" + id + "\n"
     } else {
         body = body + "Icon=applications-science\n"
