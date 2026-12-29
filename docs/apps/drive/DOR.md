@@ -111,3 +111,14 @@ pending), baseline-comparison of pre-existing t-files/t-runtime gaps
   impossible; the poll-for-marker design sidesteps it). v0.1.1 cut with
   both. Harness lesson worth keeping: scripted input that doesn't carry
   production memory ownership proves nothing about memory bugs.
+- 2026-12-29: **v0.2.0 — the selection-model rework.** Click selects
+  (ctrl toggles, shift ranges), double-click opens folders or downloads;
+  downloads always ask where (zenity --directory, same detached shape);
+  multi-file selections zip client-side in staging with a detached pipeline;
+  delete with inline confirm (rm moves to the bin, words say so); inline
+  new-folder form, autofocused. Interaction regression harness
+  (test/guiflow.sh, 7 checks) drives it all with real clicks — required
+  machin-desktop's new --clickm modifier-aware injection. Found and worked
+  around: bold() corrupts sibling row text (machin-desktop#16). Owner's
+  folder question answered by the work itself: sub-paths were always
+  supported; what was missing was creation, now in.
