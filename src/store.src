@@ -338,12 +338,24 @@ func bkn_store_switch(prev_server, prev_email, prev_org, server, email, org) (ms
         i = i + 1
     }
     if msg == "" { write_file(bdir + "/.active-key", nkey) }
+    // moves_ok gates the two post-swap repairs: adopt merges the parked
+    // pre-auth RECORDS store, and the auth union merge converges
+    // users/orgs/memberships/sessions into the incoming partition so a
+    // session minted moments ago is not dead on arrival (#222). adopt
+    // appends its own note to msg, so the gate is captured up front.
+    moves_ok := msg == ""
     // First real sign-in adopts the pre-auth (_unclaimed) store: parked
     // above when it was the active db, or already sitting in accounts/
     // from an older build — either way it becomes this account's data,
     // not a silent orphan.
-    if msg == "" && nkey != "_unclaimed" {
+    if moves_ok && nkey != "_unclaimed" {
         msg = msg + adopt_unclaimed_store()
+    }
+    if moves_ok {
+        // pkey + ".db" names the file just parked above ("_unclaimed.db"
+        // for the pre-auth key) — it merges last so the outgoing
+        // partition's freshest auth writes win row conflicts.
+        msg = msg + bkn_auth_union_merge(pkey + ".db")
     }
     msg = msg + bkn_restart_after(was, "store switched")
     return msg
