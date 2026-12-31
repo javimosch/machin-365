@@ -1,7 +1,7 @@
 # Roadmap
 
 Ordered by what most threatens the [north star](NORTH-STAR.md). The order is a
-proposal and there are no dates. Checked 2026-11-28.
+proposal and there are no dates. Checked 2026-12-31.
 
 **Reproduced** means it was observed. **From reading** means the code suggests
 it and nobody has reproduced it: reproduce it first, and drop it if you can't.
@@ -30,9 +30,10 @@ because its `update` crashes too), and Tasks and Chat 0.2.2 start on 22.04 and
 
 | Item | Evidence |
 |---|---|
-| Release the launcher, so it does not have to be built from source, and have the install command add it | missing |
+| ~~Release the launcher, so it does not have to be built from source, and have the install command add it~~ — done 2026-12-31, launcher released with suite 0.7.0 (amd64+arm64 assets, install.sh installs it with a menu entry) | done |
 | Set up storage from the launcher | missing |
-| Run the [north star measurement](NORTH-STAR.md#how-to-measure-it) on both supported systems | missing |
+| Watch a non-technical person try the first-use path without helping, and write down where they stop | missing |
+| ~~Run the [north star measurement](NORTH-STAR.md#how-to-measure-it) on both supported systems~~ — done 2026-12-31, **passes with 0 extra commands on both**; stuck points recorded in NORTH-STAR.md | done |
 
 ## Then: it should feel right
 

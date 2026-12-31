@@ -3,7 +3,8 @@
 > **Someone new goes from one install command to their first saved task without
 > typing another command.**
 
-This is a direction, not a promise. **Today we do not meet it.** See
+This is a direction, not a promise. **As of 2026-12-31 we meet it on both
+supported systems** — the measurement below. See
 [VISION.md](VISION.md) for why it matters and [ROADMAP.md](ROADMAP.md) for the
 order of work.
 
@@ -28,15 +29,38 @@ reopening the app. A run that loses it fails, whatever the count.
 **Supported systems:** Ubuntu 22.04 and 24.04, x86-64. We publish ARM64 builds
 but have not run them, so we don't claim them yet.
 
-## Where it stands (checked 2026-11-28)
+## Where it stands (measured 2026-12-31)
+
+The measurement below was run on clean Ubuntu 22.04 and 24.04 containers with
+only the released files (suite 0.7.0 install command, launcher and Tasks as
+published that day). Screenshots of every step were kept.
 
 | Check | Today |
 |---|---|
-| Extra commands | ❌ more than 0. Storage and apps are set up with `machin-365` commands, and the launcher is not released yet |
-| Task still there after reopening | ⬜ not measured from a clean install |
-| Data safety | ❌ copies with the same timestamp can stay different without any warning ([#37](https://github.com/javimosch/machin-365/issues/37)) |
-| Ubuntu 22.04 | 🟡 Tasks 0.2.2 opened and showed stored tasks; Chat 0.2.3 showed incoming messages. The whole first-use path has not been run |
-| Ubuntu 24.04 | 🟡 Tasks 0.2.2 and Chat 0.2.3 pass startup checks with a virtual display; the whole first-use path has not been run |
+| Extra commands | ✅ **0 on both systems.** One install command, then only windows and clicks: open the launcher, Install Tasks, Open, type a task, close the window, reopen — no other command |
+| Task still there after reopening | ✅ yes on both systems ("Buy milk" survived close and reopen; data in `~/.local/share/mdk-tasks/tasks.db`) |
+| Data safety | ✅ no open known loss paths. [#37](https://github.com/javimosch/machin-365/issues/37) closed; drive sync lost data in 0.6.0 and was fixed in 0.6.1/0.6.2 with red-green regression tests (deletions need snapshot proof, conflicts keep both, local trash, shell injection removed) |
+| Ubuntu 22.04 | ✅ first-use path passes end to end |
+| Ubuntu 24.04 | ✅ first-use path passes end to end |
+
+### Stuck points recorded during the measurement, good and bad
+
+- **Tasks works without the storage service.** The launcher warns in Settings
+  ("Storage is not set up yet") but nothing blocks installing, opening or
+  saving. Good for the first task; sync across machines still needs storage.
+- **Once on 24.04, Tasks failed to open** with "Tasks stopped with a problem";
+  clicking Open again worked and the log was empty. Cause not found — watch
+  for it in real use.
+- **A session started before the install** may not have `~/.local/bin` in its
+  PATH. Apps still open because the launcher falls back to the default
+  location, but a person typing `machin-365` in an old terminal would not find
+  it until they open a new one.
+- The measurement launched the window from the binary inside a virtual
+  display, because a container has no application menu. The menu entry is
+  installed (`machin-launcher.desktop`) but its click-through was not part of
+  the run.
+- A count of zero shows it *can* be done. Nobody non-technical has tried it
+  yet — that is the next measurement, per "How to measure it" below.
 
 ## How to measure it
 
