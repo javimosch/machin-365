@@ -4,3 +4,10 @@ src/icons_gen.src
 src/version_gen.src
 machin-365
 src/icons_gen.src
+
+# scratch-server debris: mbkn without BKN_DATA writes its db and blobs
+# into the current directory — never commit them, wherever they appear
+bkn.db*
+blobs/
+got.bin
+tok.txt
