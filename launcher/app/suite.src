@@ -16,6 +16,7 @@ type Ev struct {
     sync int        // status: 1 when a sync process holds the suite lock
     running string  // status: ",id,id," of the apps that are open
     version string  // status: the suite's version
+    email string    // status: the account the local data belongs to (kept after sign-out)
 }
 
 var g_ch = make(chan Ev)    // unbounded: a worker never blocks on the UI
@@ -84,13 +85,13 @@ func status_worker() {
         backend: parse_backend(backend), account: parse_account(account),
         sync: sync_running(home),
         running: running_apps(home, parse_catalog(apps)),
-        version: field(config, "version")}
+        version: field(config, "version"), email: field(account, "email")}
     wake()
 }
 
 func report(kind, id, code, text) {
     g_ch <- Ev{kind: kind, id: id, code: code, text: text, apps: "",
-        backend: "", account: "", sync: 0, running: "", version: ""}
+        backend: "", account: "", sync: 0, running: "", version: "", email: ""}
     wake()
 }
 

@@ -22,6 +22,7 @@ func apply(ev) {
         set_int("sync", ev.sync)
         set_str("running", ev.running)
         set_str("version", ev.version)
+        set_str("email", ev.email)
         return
     }
     // A close reported while a restart is stopping the app is the stop
@@ -244,6 +245,16 @@ func home_page(w) {
     sub := "Choose an app to open."
     if installed == 0 { sub = "Install an app to get started." }
     heading("Your apps", sub)
+    // VISION: say whose data is open — and it stays the same after
+    // signing out, because sign-out never switches the local store.
+    email := trim(state_str("email", ""))
+    whose := "Data on this computer — not linked to an account."
+    if email != "" { whose = email + "'s data on this computer." }
+    row()
+    fillw()
+        text(whose, 13.0)
+        fg(C_MUTED)
+    end()
     suite_err := state_str("suite_err", "")
     if suite_err != "" {
         error_box("The list of apps could not be read.", suite_err + ". If machin-365 is installed somewhere unusual, set MACHIN_365_BIN.")
