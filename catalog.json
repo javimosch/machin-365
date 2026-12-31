@@ -7,19 +7,19 @@
       "name": "Tasks",
       "kind": "desktop",
       "repo": "javimosch/machin-tasks",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "bin": "machin-tasks",
       "desc": "Get-things-done task list - offline-first, agent-first CLI in the same binary, syncs when a server is configured",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.3.0/machin-tasks-linux-amd64",
-          "sha256": "47c4e5e8549f1c2845d50c6829be7226970cedae9f0697ae3af53b98b43392bf"
+          "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.3.1/machin-tasks-linux-amd64",
+          "sha256": "acb1ba2f4ff7f82e7418e5a430dfa15ce3c9bfc645e3cbc7615e07c42252f719"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.3.0/machin-tasks-linux-arm64",
-          "sha256": "95f95ed73ac1c24dee3cf777f7c042b2404cdd927b5ce2a418b0660ac619ba63"
+          "url": "https://github.com/javimosch/machin-tasks/releases/download/v0.3.1/machin-tasks-linux-arm64",
+          "sha256": "8e4f0184184af284bf77fa54c4ab83b8bed361de9cc8094c0b6f440c148d3a95"
         }
       ]
     },
@@ -28,19 +28,19 @@
       "name": "Chat",
       "kind": "desktop",
       "repo": "javimosch/machin-chat",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "bin": "machin-chat",
       "desc": "Live room chat over machin-rooms (ws://) - agent-first send/listen CLI in the same binary",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-chat/releases/download/v0.3.0/machin-chat-linux-amd64",
-          "sha256": "ef715dfa0e15e0146c4d4fd436e81cc68a67eccd5a426f67989ae46a3a7a7808"
+          "url": "https://github.com/javimosch/machin-chat/releases/download/v0.3.1/machin-chat-linux-amd64",
+          "sha256": "9ffbd6090ac624da5568122cad39944e06f4dfdc360871d88698db73f424a26c"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-chat/releases/download/v0.3.0/machin-chat-linux-arm64",
-          "sha256": "63a2ea55c83631a4158e235d19b52124a3e2c01e2ef47605d8b5e8868900863c"
+          "url": "https://github.com/javimosch/machin-chat/releases/download/v0.3.1/machin-chat-linux-arm64",
+          "sha256": "5e0ed1f0821b4d0891754d9672439ffde3ed3b7373faf04d0ddcf2331a44cdef"
         }
       ]
     },
@@ -49,19 +49,19 @@
       "name": "Sheets",
       "kind": "desktop",
       "repo": "javimosch/machin-sheets",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "bin": "machin-sheets",
       "desc": "Lists and budgets saved as Excel or CSV files - agent-first info/export/set CLI in the same binary - early version",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.2.1/machin-sheets-linux-amd64",
-          "sha256": "bc169e01d882353f7f4da1568e2c42f38cf6f52d1e0d5b3ccd130872ac3f4a2f"
+          "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.2.2/machin-sheets-linux-amd64",
+          "sha256": "d3b67ce6645b2540854184fc573a2dea2952d01f3860b70ca17a333cb3edac8b"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.2.1/machin-sheets-linux-arm64",
-          "sha256": "06843547fb76e865b6c6ed5c06da547a9d4d2041b0cf91245b99bd2d739ef433"
+          "url": "https://github.com/javimosch/machin-sheets/releases/download/v0.2.2/machin-sheets-linux-arm64",
+          "sha256": "312fee88b64e3bed25755c2a4aefd0700adb96132f31b515e39d65da56d30519"
         }
       ]
     },
@@ -70,19 +70,19 @@
       "name": "Notes",
       "kind": "cli",
       "repo": "javimosch/machin-notes",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "bin": "machin-notes",
       "desc": "Agent-first, local-first markdown notes with an embedded web UI - offline-first, syncs when a server is configured",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-notes/releases/download/v0.3.0/machin-notes-linux-amd64",
-          "sha256": "dbf28d671c5718137414f1613aa82f3e46ae405d226d3e919d3b34a6d95987ef"
+          "url": "https://github.com/javimosch/machin-notes/releases/download/v0.3.1/machin-notes-linux-amd64",
+          "sha256": "f6fde4a13298a0844bd0977a167ff94bfae0d3720d36ad07539aa8f658b4e218"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-notes/releases/download/v0.3.0/machin-notes-linux-arm64",
-          "sha256": "43488e1d7cb69c4d6f6277123e18f4e6cebe30e0a38c58b55503da1ecff1ff1a"
+          "url": "https://github.com/javimosch/machin-notes/releases/download/v0.3.1/machin-notes-linux-arm64",
+          "sha256": "218f3dd061c89e0c289275ebb707dc04d6728888539c714bc5fb95e7af97324b"
         }
       ]
     },
@@ -91,19 +91,19 @@
       "name": "Sign",
       "kind": "desktop",
       "repo": "javimosch/machin-sign",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "bin": "machin-sign",
       "desc": "Sign PDFs locally - drawn or typed signatures as real PDF annotations, evidence chain with original-fingerprint verify - agent-first sign/verify/info CLI in the same binary - simple electronic signatures, not QES",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-sign/releases/download/v0.1.0/machin-sign-linux-amd64",
-          "sha256": "aebd83780efbeac8c230c29e5ebf2e8a2f6b5eb1007133fd4f4ed66e822ba825"
+          "url": "https://github.com/javimosch/machin-sign/releases/download/v0.1.1/machin-sign-linux-amd64",
+          "sha256": "334c9e4ea366e72f04b88adeec54a261d56ff6e46a96106f3a17142543d3342c"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-sign/releases/download/v0.1.0/machin-sign-linux-arm64",
-          "sha256": "c625a445b907fb6de71c3adfc68686d824f2c7888c7170cbce06cb50dd265aa3"
+          "url": "https://github.com/javimosch/machin-sign/releases/download/v0.1.1/machin-sign-linux-arm64",
+          "sha256": "412c0692ca28694a65dad47106e024560b220e8f4ebbce38180d098d9bb9816d"
         }
       ]
     },
@@ -112,19 +112,19 @@
       "name": "Drive",
       "kind": "desktop",
       "repo": "javimosch/machin-drive",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "bin": "machin-drive",
       "desc": "Your files, in a window and on the command line - works offline on this computer's own storage, syncs/shares when pointed at a server - agent-first CLI in the same binary",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.6.2/machin-drive-linux-amd64",
-          "sha256": "3b395b84fc50c78e54991063f33efb1fff5e971944fa9ff612230dee59f78382"
+          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.6.3/machin-drive-linux-amd64",
+          "sha256": "b00a96481ac5005a1551ff5f0ecddbb6e5802286b9ffecf5d6517b8a581ddc20"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.6.2/machin-drive-linux-arm64",
-          "sha256": "6f6df6d0c6db5da4b5ebcd68b036ad861dfdc2d12a9b3bbd52ba9fdea2218e1e"
+          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.6.3/machin-drive-linux-arm64",
+          "sha256": "a8fdbe978276137cb174119ec7538f257922b1e331f6e3d1c0a3eb6a57d5bbcd"
         }
       ]
     }
