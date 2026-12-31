@@ -112,19 +112,19 @@
       "name": "Drive",
       "kind": "desktop",
       "repo": "javimosch/machin-drive",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "bin": "machin-drive",
       "desc": "Your files, in a window and on the command line - works offline on this computer's own storage, syncs/shares when pointed at a server - agent-first CLI in the same binary",
       "assets": [
         {
           "platform": "linux-amd64",
-          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.5.0/machin-drive-linux-amd64",
-          "sha256": "6eafe771b106d0a0f63e3de3b04af2c351ef5ea59a9c618831409ea392c8f9db"
+          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.5.1/machin-drive-linux-amd64",
+          "sha256": "038fb76f28b4d94947937577153293eae79fc3d71d3a1217ffd8ab3fc2ac4aaa"
         },
         {
           "platform": "linux-arm64",
-          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.5.0/machin-drive-linux-arm64",
-          "sha256": "789c8432d09e52e1f8b35cd0b54740bb3eedf37dd68c062a5ef1fcafc83396a3"
+          "url": "https://github.com/javimosch/machin-drive/releases/download/v0.5.1/machin-drive-linux-arm64",
+          "sha256": "700fa2ee28d5627f6ad7c76807270a524880177876a240c1ff3da1eb7b87b4ce"
         }
       ]
     }
