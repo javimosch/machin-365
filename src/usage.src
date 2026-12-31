@@ -22,6 +22,7 @@ func print_usage() {
     println("  auth memberships               org memberships of the signed-in account")
     println("  auth orgs                      org slugs the account belongs to")
     println("  auth org create <slug> [--name N]   create an org (creator becomes owner)")
+    println("  auth org delete <slug> [--yes]      delete an org you own — purges org data")
     println("  auth switch-org <slug>         re-scope the session to another org")
     println("  auth adopt-local               merge parked pre-sign-in local data into the active store")
     println("  auth status                   show server/account/token state")
@@ -83,8 +84,9 @@ func cmd_usage(path) (s) {
     if path == "auth member remove" { s = "usage: machin-365 auth member remove <org> <user>"  return }
     if path == "auth memberships" { s = "usage: machin-365 auth memberships"  return }
     if path == "auth orgs" { s = "usage: machin-365 auth orgs"  return }
-    if path == "auth org" { s = "usage: machin-365 auth org <create> ..."  return }
+    if path == "auth org" { s = "usage: machin-365 auth org <create|delete> ..."  return }
     if path == "auth org create" { s = "usage: machin-365 auth org create <slug> [--name N]"  return }
+    if path == "auth org delete" { s = "usage: machin-365 auth org delete <slug> [--yes]"  return }
     if path == "auth switch-org" { s = "usage: machin-365 auth switch-org <slug>"  return }
     if path == "auth adopt-local" { s = "usage: machin-365 auth adopt-local"  return }
     if path == "auth status" { s = "usage: machin-365 auth status"  return }

@@ -6,6 +6,7 @@
 //   auth memberships            — the signed-in account's org memberships
 //   auth orgs                   — org slugs the account belongs to
 //   auth org create <slug> [--name N]  — create an org, creator becomes owner
+//   auth org delete <slug> [--yes]     — delete an org (orgdel.src)
 //   auth switch-org <slug>      — re-scope the stored session, no password
 //
 // member/memberships/orgs run on the config'd server with the stored
@@ -241,7 +242,8 @@ func cmd_auth_org(a) (code) {
     act := a[3]
     if is_help(act) { println(cmd_usage("auth org"))  return code }
     if act == "create" { return cmd_auth_org_create(a) }
-    usage_fail("unknown org action '" + act + "'", cmd_usage("auth org create"))
+    if act == "delete" { return cmd_auth_org_delete(a) }
+    usage_fail("unknown org action '" + act + "'", cmd_usage("auth org"))
     return 2
 }
 
