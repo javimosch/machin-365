@@ -513,6 +513,62 @@ func guard_single(id, cmd) {
     return "flock -n -o -E " + str(run_busy_code) + " " + shell_quote(app_lock(id)) + " " + cmd
 }
 
+// ---- run logging: every app run leaves evidence ----
+//
+// `run` is the only way apps start (launcher, menu entries, terminal), so
+// the log lives here rather than in any one caller. The app keeps writing
+// to the user's terminal live (tee), AND everything lands in
+// <home>/run/<id>.log with a start line and a closing exit-code line. One
+// generation is rotated at 256KB, so a chatty app can never fill the disk
+// and a crash is always diagnosable after the fact.
+//
+// The wrapper is a shell script because POSIX sh cannot capture the exit
+// code of the first half of a pipeline: the subshell writes it to a code
+// file, which cmd_run reads after system() returns.
+
+func run_log_path(id) { return suite_home() + "/run/" + id + ".log" }
+func run_code_path(id) { return suite_home() + "/run/" + id + ".code" }
+func run_wrapper_path() { return suite_home() + "/run/wrapper.sh" }
+
+func run_wrapper_script() {
+    // Markers go straight to the log file, never through the pipe: the
+    // terminal must see exactly the bytes the app wrote, nothing added.
+    // Streams merge in the pipe (2>&1) — the price of tee-ing both into
+    // one log with POSIX sh. GUI apps only emit diagnostics, and CLI use
+    // of the apps calls their binary directly, never `run`.
+    w := "#!/bin/sh\n"
+    w = w + "# machin-365 run wrapper — generated, do not edit.\n"
+    w = w + "# Args: LOG CODEFILE APP [ARGS...]. The app's output reaches the\n"
+    w = w + "# terminal live AND the log; its real exit code lands in CODEFILE\n"
+    w = w + "# because a pipeline would otherwise report tee's.\n"
+    w = w + "log=$1; codefile=$2; shift 2\n"
+    w = w + "printf '[machin-365] starting at %s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" >> \"$log\"\n"
+    w = w + "{\n"
+    w = w + "  \"$@\"\n"
+    w = w + "  rc=$?\n"
+    w = w + "  printf '%s' \"$rc\" > \"$codefile\"\n"
+    w = w + "} 2>&1 | tee -a \"$log\"\n"
+    w = w + "rc=$(cat \"$codefile\" 2>/dev/null)\n"
+    w = w + "printf '[machin-365] exited with code %s at %s\\n' \"$rc\" \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" >> \"$log\"\n"
+    return w
+}
+
+func write_run_wrapper() {
+    mkdir(suite_home() + "/run")
+    if read_file(run_wrapper_path()) == run_wrapper_script() { return }
+    write_file(run_wrapper_path(), run_wrapper_script())
+    system("chmod 700 " + shell_quote(run_wrapper_path()))
+}
+
+// rotate_run_log keeps one generation: at 256KB the log moves aside and a
+// fresh one starts, bounding the pair at half a megabyte per app.
+func rotate_run_log(id) {
+    p := run_log_path(id)
+    if file_size(p) > 262144 {
+        system("mv " + shell_quote(p) + " " + shell_quote(p + ".1"))
+    }
+}
+
 func cmd_run(a) (code) {
     code = 0
     // Only argv[2] is ours — everything after <app-id> passes through to
@@ -555,10 +611,29 @@ func cmd_run(a) (code) {
         cmd = cmd + " " + shell_quote(a[j])
         j = j + 1
     }
-    code = system(guard_single(id, cmd))
+    write_run_wrapper()
+    rotate_run_log(id)
+    system("rm -f " + shell_quote(run_code_path(id)))
+    wrapped := "sh " + shell_quote(run_wrapper_path()) + " " +
+        shell_quote(run_log_path(id)) + " " + shell_quote(run_code_path(id)) +
+        " " + cmd
+    code = system(guard_single(id, wrapped))
     if code == run_busy_code {
         eprintln("machin-365: '" + id + "' is already running")
         return 1
+    }
+    // The real exit code is the wrapper's code file — system() reports the
+    // pipeline's end (tee), not the app. A missing file means the wrapper
+    // itself never ran (flock busy handled above, missing sh, ...), and
+    // then system()'s own code is the only truth there is.
+    rc := trim(read_file(run_code_path(id)))
+    system("rm -f " + shell_quote(run_code_path(id)))
+    if rc != "" {
+        code = parse_int(rc)
+        if code != 0 {
+            eprintln("machin-365: '" + id + "' exited with code " + rc +
+                " — output in " + run_log_path(id))
+        }
     }
     return code
 }

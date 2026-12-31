@@ -39,6 +39,9 @@ jobs:
       - name: Regression tests
         run: ./test/run.sh
 
+      - name: Run logging contract
+        run: bash test/runlog_test.sh
+
       # last: it rebuilds build/machin-365 the way a release does
       - name: Release build runs on other distributions
         run: |
