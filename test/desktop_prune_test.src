@@ -51,6 +51,40 @@ func main() {
     assert_eq_str(desktop_exec_id("\"/p/apps/sheets/bin/sheets\""), "",
         "legacy direct-binary Exec -> no id")
 
+    // --- env-prefixed Exec (the spec-compliant shape) --------------------
+    assert_eq_str(desktop_exec_id(
+        "env \"MACHIN_365_HOME=/h\" \"/p/machin-365\" run \"sheets\""),
+        "sheets", "env-prefixed run yields the id")
+    assert_eq_str(exec_env_home(
+        "env \"MACHIN_365_HOME=/h pad\" \"/p/machin-365\" run \"sheets\""),
+        "/h pad", "env home extracted, inner space kept")
+    assert_eq_str(exec_env_home("\"/p/machin-365\" run \"sheets\""), "",
+        "no env prefix -> no env home")
+    // a program path containing '=' must not be eaten as an assignment
+    pt := exec_program_tokens("env \"/x=y/machin-365\" run \"sheets\"")
+    assert_eq_str(pt[0], "/x=y/machin-365", "path with = survives env-skip")
+    pt2 := exec_program_tokens("env MACHIN_365_HOME=/h X=Y \"/p/machin-365\" run \"sheets\"")
+    assert_eq_str(pt2[0], "/p/machin-365", "multiple assignments skipped")
+    assert_eq_str(pt2[1], "run", "run follows the program")
+
+    // dead-reason through the env prefix: home gone
+    entry2 := "[Desktop Entry]\n" +
+        "Exec=env \"MACHIN_365_HOME=" + scratch + "/home-gone\" \"" + scratch + "/bin/machin-365\" run \"sheets\"\n"
+    assert(contains(desktop_dead_reason(entry2), "suite home"),
+        "env-format missing home -> dead")
+
+    // env format, live home, registered app -> stays
+    entry2 = "[Desktop Entry]\n" +
+        "Exec=env \"MACHIN_365_HOME=" + scratch + "/home-live\" \"" + scratch + "/bin/machin-365\" run \"sheets\"\n"
+    assert_eq_str(desktop_dead_reason(entry2), "",
+        "env-format registered app -> stays")
+
+    // env format, live home, unregistered app -> dead
+    entry2 = "[Desktop Entry]\n" +
+        "Exec=env \"MACHIN_365_HOME=" + scratch + "/home-empty\" \"" + scratch + "/bin/machin-365\" run \"sheets\"\n"
+    assert(contains(desktop_dead_reason(entry2), "not installed"),
+        "env-format unregistered app -> dead")
+
     // --- installed_in_home ----------------------------------------------
     known, yes := installed_in_home(scratch + "/home-live", "sheets")
     assert(known && yes, "registered id -> known+yes")
