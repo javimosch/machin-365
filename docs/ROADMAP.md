@@ -39,10 +39,10 @@ because its `update` crashes too), and Tasks and Chat 0.2.2 start on 22.04 and
 
 | Item | Evidence |
 |---|---|
-| Changing section in the launcher can take up to about a second. Fixed in the desktop toolkit ([machin-desktop#7](https://github.com/javimosch/machin-desktop/pull/7)); the launcher has to be rebuilt with it | reproduced |
-| Choosing an app that is already open does not bring its window forward | from reading |
-| Menu entries pass the suite folder and port in a key the desktop file format does not allow, so a custom setup may open with the default one | from reading |
-| Show whose data is open, also after signing out. Signing out clears the tokens and does not switch the local data | from reading |
+| ~~Changing section in the launcher can take up to about a second~~ — fixed in the desktop toolkit ([machin-desktop#7](https://github.com/javimosch/machin-desktop/pull/7)); the v0.7.0 launcher was built after the fix merged, so released launchers carry it | done |
+| ~~Choosing an app that is already open does not bring its window forward~~ — done: `run` raises the existing window through SIGUSR2 when the app carries the mdk-raise-v1 marker; apps adopt as they rebuild ([machin-desktop#17](https://github.com/javimosch/machin-desktop/issues/17) tracks the close-crash found along the way) | reproduced, done |
+| ~~Menu entries pass the suite folder and port in a key the desktop file format does not allow~~ — reproduced with desktop-file-validate, fixed: entries now use env(1) inside Exec, and prune reads both shapes | reproduced, done |
+| ~~Show whose data is open, also after signing out~~ — done: the home page shows whose data is open; sign-out does not change it because it never switches the store | done |
 
 ## Later: pulled by real use
 
