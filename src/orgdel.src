@@ -1,0 +1,120 @@
+// orgdel.src — `auth org delete`, split from orgs.src to keep files under
+// the 500-line convention. Shares auth_api/auth_need_login/auth_errnote/
+// auth_dead_session with orgs.src (same concatenated unit).
+//
+//   auth org delete <slug> [--yes]
+//
+// DELETE /v1/auth/orgs/<slug> is the org lifecycle's missing end: the
+// owner (or the admin token) disposes of the whole workspace — memberships,
+// org-scoped sessions and org-scoped records all go server-side, and the
+// slug is reusable with no inherited rows. It is also the only way to
+// remove the last member of a non-empty org: member remove correctly
+// refuses that case, so delete is the deliberate counterpart.
+
+// `org delete <slug> [--yes]` — DELETE /v1/auth/orgs/<slug>. Like
+// `service reset` the wipe is unrecoverable, so it always needs an
+// explicit go-ahead FIRST: a [y/N] prompt naming the slug and warning
+// that org-scoped records are purged when stdin is a TTY, --yes/-y for
+// scripts — a declined or missing confirmation returns before the
+// request is ever sent. Non-zero exit on 403/404 via auth_errnote.
+func cmd_auth_org_delete(a) (code) {
+    code = 0
+    usage := cmd_usage("auth org delete")
+    if has_help(a, 4) { println(usage)  return code }
+    if len(a) < 5 {
+        eprintln(usage)
+        return 2
+    }
+    slug := a[4]
+    if has_prefix(slug, "--") {
+        usage_fail("unexpected argument '" + slug + "'", usage)
+        return 2
+    }
+    yes := false
+    i := 5
+    while i < len(a) {
+        arg := a[i]
+        if arg == "--yes" || arg == "-y" {
+            yes = true
+            i = i + 1
+            continue
+        }
+        if has_prefix(arg, "-") {
+            usage_fail("unknown flag '" + arg + "'", usage)
+            return 2
+        }
+        usage_fail("unexpected argument '" + arg + "'", usage)
+        return 2
+    }
+    msg := auth_need_login()
+    if msg != "" {
+        eprintln("machin-365: " + msg)
+        return 1
+    }
+    c := load_config()
+    active := c.org == slug
+    if !yes {
+        if system("test -t 0") != 0 {
+            eprintln("machin-365: refusing to delete org '" + slug +
+                "' without confirmation — re-run with --yes")
+            return 1
+        }
+        warn := "delete org '" + slug + "'? this permanently removes" +
+            " the organization, its memberships, org-scoped sessions" +
+            " and org-scoped records — [y/N] "
+        if active {
+            warn = "delete org '" + slug + "'? this is your ACTIVE org —" +
+                " the session is revoked and org-scoped records are" +
+                " purged — [y/N] "
+        }
+        eprint(warn)
+        ans := to_lower(trim(input()))
+        if ans != "y" && ans != "yes" {
+            println("aborted — org '" + slug + "' left unchanged")
+            return 1
+        }
+    }
+    st, resp, err := auth_api("DELETE", "/v1/auth/orgs/" + slug, "")
+    if err != "" {
+        eprintln("machin-365: org delete failed: " + err)
+        return 1
+    }
+    if st != 200 && st != 204 {
+        eprintln("machin-365: org delete failed: " + auth_errnote(st, resp))
+        auth_dead_session(st)
+        if st == 404 {
+            // Two different 404s share this route: "no such route" means
+            // the server predates org delete (bkn v0.3.3+); anything else
+            // (e.g. "organization not found") is about the slug itself.
+            if contains(resp, "no such route") {
+                eprintln("machin-365: server has no org delete route — needs bkn v0.3.3+")
+            } else {
+                eprintln("machin-365: check the slug — 'auth orgs' lists orgs" +
+                    " you belong to")
+            }
+        }
+        return 1
+    }
+    dslug := slug
+    dv, de := json_get(resp, ".deleted")
+    if de == "" {
+        ds := parse(dv, "")
+        if ds != "" { dslug = ds }
+    }
+    rd := 0
+    rv, re := json_get(resp, ".records_deleted")
+    if re == "" { rd = parse_int(trim(rv)) }
+    note := "memberships and org sessions purged"
+    if rd > 0 { note = note + ", " + str(rd) + " org-scoped record(s) deleted" }
+    println("org " + dslug + " deleted — " + note)
+    if active {
+        // The org's sessions were revoked server-side, so the stored
+        // refresh token is dead — only auth login re-mints a session.
+        // Local rows under this org's partition are untouched: they
+        // stay parked and unreachable until the slug is reused.
+        println("note: " + slug + " was your active org — run: auth login")
+        eprintln("machin-365: local rows for " + slug +
+            " stay under this home — 'service reset' wipes all local data")
+    }
+    return code
+}

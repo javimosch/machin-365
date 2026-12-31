@@ -51,6 +51,7 @@ machin-365 auth login --server URL --email E [--password P | --password-stdin] [
 machin-365 auth signup --server URL --email E [--password P | --password-stdin] [--name N] [--org SLUG]
 machin-365 auth memberships | orgs       # orgs the account belongs to
 machin-365 auth org create <slug> [--name N]   # create an org (creator becomes owner)
+machin-365 auth org delete <slug> [--yes]      # delete an org you own — purges org data
 machin-365 auth member add <org> <user> [--role owner|admin|member]
 machin-365 auth member list <org> | member remove <org> <user>
 machin-365 auth switch-org <slug>       # re-scope the session, no password
@@ -106,7 +107,11 @@ same rows. `auth memberships`/`auth orgs` show which orgs an account can
 enter, `auth member list` shows an org's roster. An account with no orgs —
 e.g. one whose signup org-create step failed — creates its own workspace
 with `auth org create <slug>` (the creator becomes owner; an org-less
-session is scoped to it automatically).
+session is scoped to it automatically). The lifecycle's other end is
+`auth org delete <slug>` — owner-only, it purges the org's memberships,
+org-scoped sessions and org-scoped records server-side (TTY confirm, or
+`--yes` for scripts), and it is also the only way to remove the last
+member of a non-empty org.
 
 ## Local-first data layer
 
