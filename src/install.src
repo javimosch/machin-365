@@ -169,10 +169,14 @@ func write_desktop_file(id, app, bin) {
     // Launch through `run`, not the app binary: a menu launch then gets
     // service autostart and the suite home baked in below — the same path
     // as `machin-365 run <id>` from a shell.
-    body = body + "Exec=" + desktop_quote(self_path()) + " run " + desktop_quote(id) + "\n"
-    body = body + "Environment=MACHIN_365_HOME=" + suite_home() + "\n"
+    // There is no Environment key in the desktop entry spec — keys outside
+    // it are ignored, so a custom suite home never reached a menu-launched
+    // app. env(1) inside Exec is the portable way: it is POSIX, always
+    // present, and desktop-file-validate accepts the result.
+    evars := "MACHIN_365_HOME=" + desktop_quote(suite_home())
     bp := env("MACHIN_365_BKN_PORT")
-    if bp != "" { body = body + "Environment=MACHIN_365_BKN_PORT=" + bp + "\n" }
+    if bp != "" { evars = evars + " MACHIN_365_BKN_PORT=" + desktop_quote(bp) }
+    body = body + "Exec=env " + evars + " " + desktop_quote(self_path()) + " run " + desktop_quote(id) + "\n"
     ic := app_icon_svg(id)
     if ic != "" {
         // hicolor/scalable/apps: the freedesktop lookup every desktop

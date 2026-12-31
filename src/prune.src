@@ -139,6 +139,65 @@ func exec_tokens(line) (toks) {
     return toks
 }
 
+// exec_program_tokens splits an Exec= line and skips a leading env(1)
+// invocation with its VAR=value assignments, returning the real program
+// and its arguments. install writes entries as
+//   env "MACHIN_365_HOME=..." "/path/machin-365" run "<id>"
+// because the desktop spec has no Environment key; legacy entries launch
+// the program directly and pass through unchanged. Tokens count as
+// assignments only in env's own shape — NAME=value — so a program path
+// that merely contains '=' is never eaten.
+func exec_program_tokens(line) (t) {
+    t = exec_tokens(line)
+    if len(t) == 0 { return t }
+    if base_name(t[0]) != "env" { return t }
+    i := 1
+    for i < len(t) {
+        tok := t[i]
+        eq := index(tok, "=")
+        if eq <= 0 { break }
+        nm := substr(tok, 0, eq)
+        ok := true
+        j := 0
+        while j < len(nm) {
+            ch := substr(nm, j, j + 1)
+            az := ch >= "a" && ch <= "z" || ch >= "A" && ch <= "Z" ||
+                ch == "_" || j > 0 && ch >= "0" && ch <= "9"
+            if !az { ok = false  break }
+            j = j + 1
+        }
+        if !ok { break }
+        i = i + 1
+    }
+    rest := []string{}
+    k := i
+    while k < len(t) {
+        rest = append(rest, t[k])
+        k = k + 1
+    }
+    return rest
+}
+
+// exec_env_home reads the MACHIN_365_HOME an env-prefixed Exec= line
+// carries, or "" when absent (legacy entries baked it in the ignored
+// Environment key instead).
+func exec_env_home(line) (home) {
+    home = ""
+    t := exec_tokens(line)
+    if len(t) == 0 { return home }
+    if base_name(t[0]) != "env" { return home }
+    i := 1
+    while i < len(t) {
+        tok := t[i]
+        if has_prefix(tok, "MACHIN_365_HOME=") {
+            return substr(tok, len("MACHIN_365_HOME="), len(tok))
+        }
+        if index(tok, "=") <= 0 { return home }
+        i = i + 1
+    }
+    return home
+}
+
 // desktop_exec_id returns the app id an Exec= line launches through
 // `run <id>` — the only shape write_desktop_file emits for the suite
 // CLI — or "" for any other shape: a legacy entry pointing straight at
@@ -148,7 +207,7 @@ func exec_tokens(line) (toks) {
 // on another binary does not inherit the registry verdict.
 func desktop_exec_id(line) (id) {
     id = ""
-    t := exec_tokens(line)
+    t := exec_program_tokens(line)
     if len(t) < 3 { return id }
     if t[1] != "run" { return id }
     if base_name(t[0]) != "machin-365" { return id }
@@ -189,12 +248,15 @@ func installed_in_home(home, id) (known, yes) {
 // app its `run <id>` launches — or "" when the entry still points at
 // something alive (or cannot be proven dead, in which case it is kept).
 func desktop_dead_reason(c) {
+    line := desktop_field(c, "Exec=")
     home := desktop_field(c, "Environment=MACHIN_365_HOME=")
+    if home == "" { home = exec_env_home(line) }
     if home != "" && !is_dir(home) {
         return "suite home " + home + " is gone"
     }
-    line := desktop_field(c, "Exec=")
-    tok := desktop_exec_token(line)
+    pt := exec_program_tokens(line)
+    if len(pt) == 0 { return "" }
+    tok := pt[0]
     if tok == "" { return "" }
     if !exec_target_alive(tok) {
         d := tok
