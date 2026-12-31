@@ -18,6 +18,9 @@ M365="${M365:-$HERE/build/machin-365}"
 W=$(mktemp -d /tmp/m365-runlog.XXXXXX)
 trap 'rm -rf "$W"' EXIT
 export MACHIN_365_HOME="$W/home"
+# menu entries are per-user by design — without this the test would write
+# them into the real ~/.local/share/applications
+export XDG_DATA_HOME="$W/xdg"
 
 mkdir -p "$W/fake"
 cat > "$W/fake/machin-tasks" <<'APPEOF'
