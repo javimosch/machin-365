@@ -30,7 +30,7 @@ func storage_row() {
         } else if backend == "stopped" {
             setting_text(C_DANGER, "Storage on this computer is stopped", "Start it before using your apps. Opening an app also starts it.")
         } else if backend == "missing" {
-            setting_text(C_WARN, "Storage is not set up yet", "In a terminal, run: machin-365 service install")
+            setting_text(C_WARN, "Storage is not set up yet", "Apps need it to save your data on this computer. Setting it up takes about a minute.")
         } else if backend == "foreign" {
             setting_text(C_DANGER, "Storage cannot start", "Another Machin 365 setup is using its port.")
         } else {
@@ -43,6 +43,8 @@ func storage_row() {
             if button_ghost("Stop") { start_action("backend", "stop", "service stop") }
         } else if backend == "stopped" {
             if button("Start") { start_action("backend", "start", "service start") }
+        } else if backend == "missing" {
+            if button("Set it up") { start_action("backend", "install", "service install") }
         }
     end()
 }
