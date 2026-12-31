@@ -116,6 +116,7 @@ func cmd_uninstall(a) (code) {
         save_registry(drop_installed(reg, id))
         println("  removed registry entry from " + installed_path())
     }
+    if file_size(icon_path(id)) >= 0 { remove(icon_path(id)) }
     j := 0
     while j < len(desks) {
         remove(desks[j])

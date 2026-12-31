@@ -41,4 +41,47 @@ curl -fsSL "$url" -o "$tmp"
 chmod +x "$tmp"
 mv -f "$tmp" "$dir/machin-365"
 echo "installed machin-365 -> $dir/machin-365"
-echo "next: machin-365 init && machin-365 catalog"
+
+# the launcher: the window onto the suite. same release, same platform
+# naming; skipping it is a choice (MACHIN_365_NO_LAUNCHER=1) because a
+# headless server install has no use for it
+if [ "${MACHIN_365_NO_LAUNCHER:-}" != "1" ]; then
+  if [ "$VERSION" = "latest" ]; then
+    lurl="https://github.com/$REPO/releases/latest/download/machin-launcher-$platform"
+  else
+    lurl="https://github.com/$REPO/releases/download/$VERSION/machin-launcher-$platform"
+  fi
+  ltmp="$dir/.machin-launcher.download"
+  if curl -fsSL "$lurl" -o "$ltmp" 2>/dev/null; then
+    chmod +x "$ltmp"
+    mv -f "$ltmp" "$dir/machin-launcher"
+    echo "installed machin-launcher -> $dir/machin-launcher"
+
+    # menu entry + icon, so the window is one click away. the icon ships
+    # in the repository, not the release — fetched at the same ref.
+    data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    icondir="$data/icons/hicolor/scalable/apps"
+    mkdir -p "$icondir" "$data/applications"
+    if [ "$VERSION" = "latest" ]; then ref="HEAD"; else ref="$VERSION"; fi
+    curl -fsSL "https://raw.githubusercontent.com/$REPO/$ref/icons/launcher.svg" \
+      -o "$icondir/machin-365-launcher.svg" 2>/dev/null || true
+    cat > "$data/applications/machin-launcher.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Machin 365
+Comment=Install and open your Machin 365 apps
+Exec=$dir/machin-launcher
+Icon=machin-365-launcher
+StartupWMClass=machin-launcher
+Categories=Office;
+Terminal=false
+EOF
+    # a stale icon cache shadows new files until the theme root is touched
+    touch "$data/icons/hicolor" 2>/dev/null || true
+    echo "menu entry: Machin 365"
+  else
+    rm -f "$ltmp"
+    echo "install.sh: no launcher asset for $platform in this release — CLI only" >&2
+  fi
+fi
+echo "next: machin-365 init && machin-365 catalog — or open Machin 365 from your menu"

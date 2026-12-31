@@ -1,0 +1,112 @@
+// pages.src — Settings (storage and sync) and "What is Machin 365?".
+// The About text makes claims about the apps: keep it true when they change.
+
+func setting_row_start() {
+    row()
+    fillw()
+    padxy(22.0, 18.0)
+    gap(14.0)
+    align(A_CENTER)
+}
+
+func setting_text(c, title, detail) {
+    dot(c)
+    col()
+    grow(1.0)
+    gap(4.0)
+        para(title, 15.0)
+        bold()
+        para(detail, 14.0)
+        fg(C_MUTED)
+    end()
+}
+
+func storage_row() {
+    backend := state_str("backend", "")
+    busy := state_str("busy:backend", "")
+    setting_row_start()
+        if backend == "running" {
+            setting_text(C_OK, "Storage on this computer is running", "Apps use it to save your data here.")
+        } else if backend == "stopped" {
+            setting_text(C_DANGER, "Storage on this computer is stopped", "Start it before using your apps. Opening an app also starts it.")
+        } else if backend == "missing" {
+            setting_text(C_WARN, "Storage is not set up yet", "In a terminal, run: machin-365 service install")
+        } else if backend == "foreign" {
+            setting_text(C_DANGER, "Storage cannot start", "Another Machin 365 setup is using its port.")
+        } else {
+            setting_text(C_MUTED, "Storage status unknown", "It will be checked again in a few seconds.")
+        }
+        if busy != "" {
+            text("Working…", 14.0)
+            fg(C_MUTED)
+        } else if backend == "running" {
+            if button_ghost("Stop") { start_action("backend", "stop", "service stop") }
+        } else if backend == "stopped" {
+            if button("Start") { start_action("backend", "start", "service start") }
+        }
+    end()
+}
+
+func settings_page() {
+    heading("Settings", "Where your data is kept.")
+    col()
+    fillw()
+    radius(14.0)
+    bg(C_SURFACE)
+    border(1.0, C_BORDER)
+        storage_row()
+        divider()
+        running := state_int("sync", 0)
+        account := state_str("account", "")
+        c := C_MUTED
+        if running == 1 { c = C_OK }
+        setting_row_start()
+            setting_text(c, sync_title(running, account), sync_detail(running, account))
+        end()
+    end()
+    err := state_str("err:backend", "")
+    if err != "" { error_box("That did not work.", err) }
+}
+
+func question(w, q, a) {
+    col()
+    width(w)
+    fillh()
+    pad(22.0)
+    gap(10.0)
+    radius(14.0)
+    bg(C_SURFACE)
+    border(1.0, C_BORDER)
+        para(q, 17.0)
+        bold()
+        para(a, 15.0)
+        fg(C_MUTED)
+    end()
+}
+
+func pair_start() {
+    row()
+    fillw()
+    gap(18.0)
+}
+
+func about_page(w) {
+    heading("What is Machin 365?", "A small set of desktop apps, with one place to install and open them. It is open source.")
+    cw := (w - 18.0) / 2.0
+    col()
+    fillw()
+    gap(18.0)
+        pair_start()
+            question(cw, "What can I do with it?", "Tasks keeps your to-do list. Chat lets people talk live in a room through a chat server.")
+            question(cw, "Do I need an account?", "No. You can use Tasks on this computer without signing in. You need an account only to sync with a server.")
+        end()
+        pair_start()
+            question(cw, "Where is my data?", "Your tasks are saved on this computer. If you set up sync, a copy also goes to the server you sign in to. Chat messages go through the chat server, and the app does not save them.")
+            question(cw, "What is sync?", "It copies your saved data between this computer and a server, so another computer can get it. It is off until you set it up, which takes a terminal for now.")
+        end()
+        pair_start()
+            question(cw, "What is storage?", "A small service that runs on this computer. Your apps use it to save data. You can stop and start it under Settings.")
+            question(cw, "Does it send usage data?", "By default, yes: anonymous counts with the version, system type, command used and whether it failed, never your tasks or messages. To turn it off, run in a terminal: machin-365 telemetry --off")
+        end()
+    end()
+}

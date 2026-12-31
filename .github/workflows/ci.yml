@@ -44,3 +44,41 @@ jobs:
         run: |
           ci/build-static.sh /usr/local/bin/machin
           ci/check-portable.sh build/machin-365
+
+  launcher:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install machin v0.152.0
+        run: |
+          curl -fsSL -o /tmp/machin \
+            https://github.com/javimosch/machin/releases/download/v0.152.0/machin-v0.152.0-linux-amd64
+          chmod +x /tmp/machin
+          sudo mv /tmp/machin /usr/local/bin/machin
+
+      - name: Launcher parser tests
+        working-directory: launcher
+        run: machin test app/parse.src test/parse_test.src
+
+      - name: Check out machin-desktop
+        uses: actions/checkout@v4
+        with:
+          repository: javimosch/machin-desktop
+          path: machin-desktop
+
+      - name: Build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake libfreetype-dev libharfbuzz-dev libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libwayland-dev libxkbcommon-dev wayland-protocols libxtst-dev libxfixes-dev libdbus-1-dev libibus-1.0-dev libegl1-mesa-dev xvfb
+
+      - name: Build launcher
+        run: MDK_DESKTOP="$GITHUB_WORKSPACE/machin-desktop" ./launcher/build.sh
+
+      # a window that dies on startup is the whole ballgame for a GUI
+      # release — run it on a virtual display and require it to still be
+      # alive when the timeout kills it (124), crash is anything else
+      - name: Window stays up on a virtual display
+        run: |
+          rc=0
+          timeout 15 xvfb-run -a build/machin-launcher >/tmp/launcher.log 2>&1 || rc=$?
+          cat /tmp/launcher.log
+          [ "$rc" = 124 ] || { echo "launcher exited with $rc instead of staying up"; exit 1; }

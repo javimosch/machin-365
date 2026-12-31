@@ -1,5 +1,27 @@
 # machin-365
 
+## What is Machin 365?
+
+A small set of desktop apps, with one place to install and open them. It is
+open source.
+
+- **Tasks** keeps your to-do list. It works without an internet connection.
+- **Chat** lets people talk live in a room. It needs a chat server, and the
+  app does not save messages.
+- **No account needed** to use Tasks on your computer. You need one only to
+  sync with a server.
+- **Your tasks are saved on your computer.** If you set up sync, a copy also
+  goes to the server you sign in to. Setting up sync takes a terminal for now.
+- **Usage counts** are sent by default: anonymous, with the version, system
+  type, command used and whether it failed, never your tasks or messages. Turn
+  them off with `machin-365 telemetry --off`.
+
+Where this is going: [vision](docs/VISION.md) ·
+[north star](docs/NORTH-STAR.md) · [roadmap](docs/ROADMAP.md).
+
+The rest of this page is for people installing from a terminal or building the
+suite.
+
 The Machin app suite: one CLI that installs and runs the machin-* desktop apps,
 with optional sync to a [machin-bkn](https://github.com/javimosch/machin-bkn)
 server. 100% open source.
@@ -112,6 +134,27 @@ session is scoped to it automatically). The lifecycle's other end is
 org-scoped sessions and org-scoped records server-side (TTY confirm, or
 `--yes` for scripts), and it is also the only way to remove the last
 member of a non-empty org.
+
+## Launcher
+
+The **Machin 365** window: install and open the apps (**Home**), start or stop
+storage (the local bkn) and see the sync and account state (**Settings**, which
+cannot tell whether the last sync worked), and read what the suite is (**What
+is Machin 365?**). It starts maximized. Storage itself is installed from a
+terminal (`service install`). It is built from source and needs a
+[machin-desktop](https://github.com/javimosch/machin-desktop) checkout:
+
+```sh
+launcher/install.sh        # build, then add to ~/.local/bin and the app menu
+machin-launcher            # uses ~/.local/bin/machin-365, else PATH;
+                           # override with MACHIN_365_BIN
+```
+
+Each app runs once per suite home: a second `run` (from the terminal, the app
+menu or the launcher) reports that it is already running. Only one launcher
+window can be open. The
+launcher's status checks run with telemetry off; what you click keeps your
+telemetry setting.
 
 ## Local-first data layer
 

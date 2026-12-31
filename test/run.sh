@@ -11,7 +11,7 @@
 # the real one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ ! -f src/catalog_gen.src ] || [ ! -f src/version_gen.src ]; then ./build.sh >/dev/null; fi
+if [ ! -f src/catalog_gen.src ] || [ ! -f src/icons_gen.src ] || [ ! -f src/version_gen.src ]; then ./build.sh >/dev/null; fi
 export MACHIN_365_HOME="$(mktemp -d /tmp/m365-test-home.XXXXXX)"
 SRCS=$(ls src/*.src | grep -v '/main\.src$')
 # one run per test file: each defines main(), so they cannot be composed

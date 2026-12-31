@@ -1,0 +1,127 @@
+// parse.src — pure parsing of machin-365 CLI output. No UI, no processes,
+// so test/parse_test.src can cover it with `machin test`.
+
+type App struct {
+    id string
+    name string
+    state string    // "available" or "installed <version>"
+    desc string
+}
+
+// `catalog` prints id \t name \t kind \t state \t desc, one app per line.
+// desktop and cli apps are listed. A cli app opens by running its binary with
+// no arguments — what that means is the app's own choice (machin-notes opens
+// its embedded web UI). Kinds with no meaningful open (e.g. web services)
+// stay out.
+func parse_catalog(out) (apps) {
+    apps = []App{}
+    lines := split(out, "\n")
+    i := 0
+    while i < len(lines) {
+        f := split(lines[i], "\t")
+        if len(f) >= 5 && (f[2] == "desktop" || f[2] == "cli") {
+            apps = append(apps, App{id: f[0], name: f[1], state: f[3], desc: f[4]})
+        }
+        i = i + 1
+    }
+}
+
+func is_installed(state) { return has_prefix(state, "installed") }
+
+// value of a "key:   value" line; "" when the key is absent
+func field(out, key) (v) {
+    v = ""
+    lines := split(out, "\n")
+    i := 0
+    while i < len(lines) {
+        if has_prefix(lines[i], key + ":") {
+            v = trim(substr(lines[i], len(key) + 1, len(lines[i])))
+            return
+        }
+        i = i + 1
+    }
+}
+
+// `service status` -> "running", "stopped", "missing" (no bkn installed),
+// "foreign" (another suite home owns the port) or "unknown"
+func parse_backend(out) {
+    if has_prefix(out, "bkn: running") { return "running" }
+    if has_prefix(out, "bkn: not running") {
+        if index(out, "no bkn installed") >= 0 { return "missing" }
+        return "stopped"
+    }
+    if has_prefix(out, "bkn: port") { return "foreign" }
+    return "unknown"
+}
+
+// `auth status` -> one line describing the account
+func parse_account(out) {
+    if has_prefix(out, "not configured") { return "Not signed in" }
+    server := field(out, "server")
+    if server == "" { return "Account status unknown" }
+    if field(out, "token") != "present" { return "Signed out of " + server }
+    who := field(out, "email")
+    if who == "" { who = "Signed in" }
+    return who + " on " + server
+}
+
+// the last non-empty line of a command's output, hints skipped: what to
+// show when an action fails
+func last_error(out) (msg) {
+    msg = ""
+    lines := split(out, "\n")
+    i := 0
+    while i < len(lines) {
+        l := trim(lines[i])
+        if has_prefix(l, "machin-365:") { msg = trim(substr(l, 11, len(l))) }
+        i = i + 1
+    }
+    if msg != "" { return }
+    i = 0
+    while i < len(lines) {
+        l := trim(lines[i])
+        if l != "" && !has_prefix(l, "[telemetry]") { msg = l }
+        i = i + 1
+    }
+}
+
+// plain-language description of the apps the launcher knows; others keep the
+// catalog's own text
+func app_blurb(id, fallback) {
+    if id == "tasks" { return "Keep a to-do list. It works without an internet connection." }
+    if id == "chat" { return "Talk live in chat rooms. Needs a chat server, and the app does not save messages." }
+    return fallback
+}
+
+// the Sync row. `running` is 1 when a sync process holds the suite lock, which
+// says nothing about whether its last pass worked.
+func sync_title(running, account) {
+    if running == 1 { return "A sync process is running" }
+    if account == "Not signed in" || has_prefix(account, "Signed out of ") { return "Sync is off" }
+    return "Sync is not running"
+}
+
+func sync_detail(running, account) {
+    if running == 1 { return account + ". This does not show whether the last sync worked." }
+    if account == "Not signed in" { return "You are not signed in. Setting up sync is done from a terminal for now." }
+    if has_prefix(account, "Signed out of ") { return account + ". Signing in is done from a terminal for now." }
+    if account == "Account status unknown" || account == "" { return "The account status could not be read." }
+    return account + ". To sync, run machin-365 sync in a terminal."
+}
+
+// the Home notice when apps cannot rely on storage; "" when there is nothing
+// to say (running, or not checked yet)
+func storage_notice(backend) {
+    if backend == "stopped" { return "Storage on this computer is stopped" }
+    if backend == "missing" { return "Storage is not set up yet" }
+    if backend == "foreign" { return "Storage cannot start: another setup is using its port" }
+    return ""
+}
+
+// "v0.4.0-3-g80e70a6" (a build past its tag) reads as "0.4.0"
+func short_version(v) {
+    if has_prefix(v, "v") { v = substr(v, 1, len(v)) }
+    dash := index(v, "-")
+    if dash > 0 { v = substr(v, 0, dash) }
+    return v
+}

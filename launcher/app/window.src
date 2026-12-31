@@ -1,0 +1,14 @@
+// window.src — start maximized. mdk has no call for it, so this asks SDL for
+// the window behind the current GL context.
+
+extern "SDL3" {
+    fn SDL_GL_GetCurrentWindow() ptr
+    fn SDL_MaximizeWindow(ptr)
+}
+
+// once per process: a user who un-maximizes keeps their size
+func maximize_once() {
+    if state_int("maximized", 0) == 1 { return }
+    set_int("maximized", 1)
+    SDL_MaximizeWindow(SDL_GL_GetCurrentWindow())
+}

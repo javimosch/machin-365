@@ -1,0 +1,316 @@
+// app.src — the Machin 365 launcher: the apps in one place, with install and
+// open. Storage and sync are under Settings (pages.src).
+//
+// All state lives in the host store (globals assigned per frame would leak):
+//   apps            raw `catalog` output
+//   busy:<id>       "install" | "open" | "" — what is happening to an app
+//   err:<id>        why its last action failed
+//   busy:backend    "start" | "stop" while a service command runs
+//   failed:<id>     what the failed action was
+//   page            "" (home) | "settings" | "about"
+
+var POLL_SECONDS = 3
+
+func apply(ev) {
+    if ev.kind == "status" {
+        set_int("polling", 0)
+        set_int("loaded", 1)
+        if ev.code == 0 { set_str("apps", ev.apps) }
+        set_str("suite_err", ev.text)
+        set_str("backend", ev.backend)
+        set_str("account", ev.account)
+        set_int("sync", ev.sync)
+        set_str("running", ev.running)
+        set_str("version", ev.version)
+        return
+    }
+    // A close reported while a restart is stopping the app is the stop
+    // itself, not a crash: swallow it or every restart surfaces a spurious
+    // "stopped with a problem" from the superseded run worker.
+    if ev.kind == "closed" && state_str("busy:" + ev.id, "") == "restart" { return }
+    verb := state_str("busy:" + ev.id, "")
+    set_str("failed:" + ev.id, verb)
+    set_str("busy:" + ev.id, "")
+    set_str("err:" + ev.id, ev.text)
+    if ev.code != 0 && ev.text == "" {
+        set_str("err:" + ev.id, "failed with exit code " + str(ev.code))
+    }
+    // Restart is stop chained into open: the stop action waited for the
+    // lock to free, so the run cannot bounce off the old copy.
+    if ev.kind == "action" && verb == "restart" && ev.code == 0 {
+        set_str("busy:" + ev.id, "open")
+        go run_worker(ev.id)
+    }
+    set_int("polled_at", 0)     // show the effect right away
+}
+
+func drain() {
+    draining := true
+    while draining {
+        draining = false
+        select {
+        case ev := <-g_ch:
+            apply(ev)
+            draining = true
+        default:
+        }
+    }
+}
+
+func refresh_if_due() {
+    if state_int("wake_started", 0) == 0 {
+        set_int("wake_started", 1)
+        go wake_tick()
+    }
+    if state_int("polling", 0) == 0 && now() - state_int("polled_at", 0) >= POLL_SECONDS {
+        set_int("polling", 1)
+        set_int("polled_at", now())
+        go status_worker()
+    }
+}
+
+func start_action(id, verb, args) {
+    set_str("busy:" + id, verb)
+    set_str("err:" + id, "")
+    go action_worker(id, args)
+}
+
+// ---- shared pieces ----
+
+var C_PAGE_SIDE = 0x1B1B23FF
+var C_OK = 0x3FB984FF
+var C_WARN = 0xE0A33EFF
+
+func heading(title, sub) {
+    col()
+    fillw()
+    gap(6.0)
+        text(title, 32.0)
+        bold()
+        para(sub, 17.0)
+        fg(C_MUTED)
+    end()
+}
+
+func go_to(page) {
+    set_str("page", page)
+    set_int("page_scroll", 0)
+}
+
+func nav_link(label, page) {
+    active := state_str("page", "") == page
+    i := row()
+    fillw()
+    padxy(14.0, 11.0)
+    radius(10.0)
+    if active {
+        bg(C_SURFACE)
+    } else if hovered(i) {
+        bg(C_SURFACE2)
+        mdk_cursor(2)
+    }
+    text(label, 15.0)
+    if active { bold() } else { fg(C_MUTED) }
+    end()
+    if clicked(i) { go_to(page) }
+}
+
+func sidebar() {
+    col()
+    width(248.0)
+    fillh()
+    padxy(16.0, 24.0)
+    gap(6.0)
+    bg(C_PAGE_SIDE)
+        row()
+        padxy(6.0, 0.0)
+        gap(12.0)
+        align(A_CENTER)
+            app_icon("launcher", "Machin 365", 40.0)
+            text("Machin 365", 19.0)
+            bold()
+        end()
+        col()
+        height(18.0)
+        end()
+        nav_link("Home", "")
+        nav_link("Settings", "settings")
+        nav_link("What is Machin 365?", "about")
+        spacer()
+        v := state_str("version", "")
+        if v != "" {
+            text("Version " + short_version(v), 12.0)
+            fg(C_MUTED)
+        }
+    end()
+}
+
+// ---- home ----
+
+func error_box(title, detail) {
+    col()
+    fillw()
+    pad(12.0)
+    gap(4.0)
+    radius(10.0)
+    border(1.0, C_DANGER)
+        para(title, 14.0)
+        bold()
+        para(detail, 13.0)
+        fg(C_MUTED)
+    end()
+}
+
+func app_card(a, w) {
+    busy := state_str("busy:" + a.id, "")
+    err := state_str("err:" + a.id, "")
+    col()
+    width(w)
+    fillh()
+    pad(28.0)
+    gap(14.0)
+    radius(18.0)
+    bg(C_SURFACE)
+    border(1.0, C_BORDER)
+    shadow(18.0, 0x00000050)
+        app_icon(a.id, a.name, 76.0)
+        text(a.name, 24.0)
+        bold()
+        para(app_blurb(a.id, a.desc), 16.0)
+        fg(C_MUTED)
+        if err != "" {
+            title := a.name + " stopped with a problem."
+            if state_str("failed:" + a.id, "") == "install" { title = a.name + " could not be installed." }
+            error_box(title, err)
+        }
+        spacer()
+        row()
+        fillw()
+        gap(14.0)
+        align(A_CENTER)
+            if busy == "install" {
+                text("Installing…", 14.0)
+                fg(C_MUTED)
+            } else if busy == "restart" {
+                text("Restarting…", 14.0)
+                fg(C_MUTED)
+            } else if busy == "open" || index(state_str("running", ""), "," + a.id + ",") >= 0 {
+                dot(C_OK)
+                text("Open now", 14.0)
+                fg(C_MUTED)
+                // Restart matters most for apps that cannot know they are
+                // stale — a web UI keeps serving the page its server
+                // binary was built with until the process is replaced.
+                if busy == "" {
+                    if button_ghost("Restart") {
+                        set_str("busy:" + a.id, "restart")
+                        set_str("err:" + a.id, "")
+                        go action_worker(a.id, "stop " + sh_quote(a.id))
+                    }
+                }
+            } else if is_installed(a.state) {
+                if button("Open") {
+                    set_str("busy:" + a.id, "open")
+                    set_str("err:" + a.id, "")
+                    go run_worker(a.id)
+                }
+            } else {
+                if button_ghost("Install") {
+                    start_action(a.id, "install", "install " + sh_quote(a.id))
+                }
+                text("Not installed", 14.0)
+                fg(C_MUTED)
+            }
+        end()
+    end()
+}
+
+func dot(c) {
+    col()
+    size(10.0, 10.0)
+    radius(5.0)
+    bg(c)
+    end()
+}
+
+func home_page(w) {
+    apps := parse_catalog(state_str("apps", ""))
+    installed := 0
+    i := 0
+    while i < len(apps) {
+        if is_installed(apps[i].state) { installed = installed + 1 }
+        i = i + 1
+    }
+    sub := "Choose an app to open."
+    if installed == 0 { sub = "Install an app to get started." }
+    heading("Your apps", sub)
+    suite_err := state_str("suite_err", "")
+    if suite_err != "" {
+        error_box("The list of apps could not be read.", suite_err + ". If machin-365 is installed somewhere unusual, set MACHIN_365_BIN.")
+    }
+    notice := storage_notice(state_str("backend", ""))
+    if notice != "" {
+        row()
+        fillw()
+        padxy(20.0, 14.0)
+        gap(12.0)
+        align(A_CENTER)
+        radius(12.0)
+        bg(C_SURFACE)
+        border(1.0, C_WARN)
+            dot(C_WARN)
+            text(notice, 15.0)
+            spacer()
+            if button_ghost("Open Settings") { go_to("settings") }
+        end()
+    }
+    // two cards a row
+    cw := (w - 24.0) / 2.0
+    i = 0
+    while i < len(apps) {
+        row()
+        fillw()
+        gap(24.0)
+            app_card(apps[i], cw)
+            if i + 1 < len(apps) { app_card(apps[i + 1], cw) }
+        end()
+        i = i + 2
+    }
+}
+
+func view() {
+    ensure_single()
+    maximize_once()
+    drain()
+    refresh_if_due()
+    page := state_str("page", "")
+
+    // the content column: centered, at most 960 wide
+    w := mdk_win_w() - 248.0 - 96.0
+    if w > 960.0 { w = 960.0 }
+
+    row()
+    fill()
+        sidebar()
+        // one scroll position per page
+        sv := scroll_view("page:" + page)
+        fill()
+        align(A_CENTER)
+        padxy(48.0, 44.0)
+            col()
+            width(w)
+            gap(26.0)
+                if state_int("loaded", 0) == 0 && page != "about" {
+                    text("Loading…", 15.0)
+                    fg(C_MUTED)
+                } else if page == "settings" {
+                    settings_page()
+                } else if page == "about" {
+                    about_page(w)
+                } else {
+                    home_page(w)
+                }
+            end()
+        end()
+    end()
+}
