@@ -169,14 +169,10 @@ func write_desktop_file(id, app, bin) {
     // Launch through `run`, not the app binary: a menu launch then gets
     // service autostart and the suite home baked in below — the same path
     // as `machin-365 run <id>` from a shell.
-    // There is no Environment key in the desktop entry spec — keys outside
-    // it are ignored, so a custom suite home never reached a menu-launched
-    // app. env(1) inside Exec is the portable way: it is POSIX, always
-    // present, and desktop-file-validate accepts the result.
-    evars := "MACHIN_365_HOME=" + desktop_quote(suite_home())
+    body = body + "Exec=" + desktop_quote(self_path()) + " run " + desktop_quote(id) + "\n"
+    body = body + "Environment=MACHIN_365_HOME=" + suite_home() + "\n"
     bp := env("MACHIN_365_BKN_PORT")
-    if bp != "" { evars = evars + " MACHIN_365_BKN_PORT=" + desktop_quote(bp) }
-    body = body + "Exec=env " + evars + " " + desktop_quote(self_path()) + " run " + desktop_quote(id) + "\n"
+    if bp != "" { body = body + "Environment=MACHIN_365_BKN_PORT=" + bp + "\n" }
     ic := app_icon_svg(id)
     if ic != "" {
         // hicolor/scalable/apps: the freedesktop lookup every desktop
@@ -623,6 +619,38 @@ func cmd_run(a) (code) {
         " " + cmd
     code = system(guard_single(id, wrapped))
     if code == run_busy_code {
+        // Already running: bring its window forward when the app build
+        // supports it. mdk apps built with the raise handler carry the
+        // marker string in their bytes; SIGUSR2's default action is to
+        // KILL the process, so signaling anything without the handler
+        // would murder the app the user has open — the scan is not a
+        // nicety, it is the safety interlock.
+        if system("grep -aq -m1 mdk-raise-v1 " + shell_quote(t.bin) + " 2>/dev/null") == 0 {
+            // Signal the app process and nothing else. pkill -f would
+            // match every wrapper in the launch chain — flock, the sh
+            // wrappers, tee — because they all carry the binary path in
+            // their arguments, and SIGUSR2 kills anything without the
+            // handler. The app is the one process whose /proc/pid/exe
+            // IS the binary; the scan writes matching pids one per line.
+            scan := "for p in /proc/[0-9]*; do " +
+                "[ \"$(readlink $p/exe 2>/dev/null)\" = " + shell_quote(t.bin) +
+                " ] && echo ${p#/proc/}; done 2>/dev/null"
+            _, pids, _ := exec(scan)
+            n := 0
+            lines := split(trim(pids), "\n")
+            li := 0
+            while li < len(lines) {
+                pid := trim(lines[li])
+                if pid != "" {
+                    if system("kill -USR2 " + pid + " 2>/dev/null") == 0 { n = n + 1 }
+                }
+                li = li + 1
+            }
+            if n > 0 {
+                println(id + " is already open — its window was brought forward")
+                return 0
+            }
+        }
         eprintln("machin-365: '" + id + "' is already running")
         return 1
     }
