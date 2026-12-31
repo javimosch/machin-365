@@ -203,6 +203,13 @@ func app_card(a, w) {
                 // stale — a web UI keeps serving the page its server
                 // binary was built with until the process is replaced.
                 if busy == "" {
+                    // Open on an already-open app is not an error: run's
+                    // busy path brings the existing window forward.
+                    if button("Open") {
+                        set_str("busy:" + a.id, "open")
+                        set_str("err:" + a.id, "")
+                        go run_worker(a.id)
+                    }
                     if button_ghost("Restart") {
                         set_str("busy:" + a.id, "restart")
                         set_str("err:" + a.id, "")
