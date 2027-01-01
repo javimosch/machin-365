@@ -292,6 +292,33 @@ func local_admin_token() {
     return c.local_token
 }
 
+func bkn_auth_secret_path() { return suite_home() + "/bkn/auth.secret" }
+
+// local_auth_secret is the suite-level JWT signing secret handed to the
+// managed bkn as BKN_AUTH_SECRET (#222). bkn's own auth.jwt_secret kv
+// row lives inside the per-partition store, so without the env pin a
+// store switch activates a partition that signs with a different key
+// and every token minted moments earlier verifies as malformed. The
+// file sits outside bkn.db*/accounts/ so partition swaps never touch
+// it, and it survives 'service reset' like local_token does in
+// config.json — reset kills the session rows anyway. Returns "" when
+// the secret cannot be persisted: the spawn then runs without the pin
+// rather than using a per-boot secret that would invalidate tokens on
+// every restart.
+func local_auth_secret() {
+    s := trim(read_file(bkn_auth_secret_path()))
+    if s != "" { return s }
+    s = to_hex(rand_bytes(32))
+    system("mkdir -p '" + suite_home() + "/bkn'")
+    if write_file(bkn_auth_secret_path(), s + "\n") < 0 {
+        eprintln("machin-365: cannot write " + bkn_auth_secret_path() +
+            " — local bkn auth tokens will not survive account switches")
+        return ""
+    }
+    system("chmod 600 '" + bkn_auth_secret_path() + "'")
+    return s
+}
+
 // service_spawn is the spawn+verify half of cmd_service_start, split out
 // so bkn_store_switch can restart the server after a store swap WITHOUT
 // re-resolving identity from config.json — mid-switch that file still
@@ -317,8 +344,14 @@ func service_spawn(tok) (code) {
         return 1
     }
     system("mkdir -p '" + suite_home() + "/bkn'")
+    // BKN_AUTH_SECRET pins JWT signing across store partitions (#222):
+    // bkn builds that know the var ignore their per-partition kv secret,
+    // older ones simply ignore the env. "" falls back to bkn's own kv.
+    asec := ""
+    s := local_auth_secret()
+    if s != "" { asec = "BKN_AUTH_SECRET='" + s + "' " }
     cmd := "BKN_DATA='" + bkn_db() + "' BKN_PORT=" + str(bkn_port()) +
-        " BKN_ADMIN_TOKEN='" + tok + "' '" + bkn_bin() + "' serve" +
+        " BKN_ADMIN_TOKEN='" + tok + "' " + asec + "'" + bkn_bin() + "' serve" +
         " >'" + bkn_log() + "' 2>&1 & echo $!"
     _, out, err := exec(cmd)
     if err != "" {

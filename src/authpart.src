@@ -1,0 +1,130 @@
+// authpart.src — converge the local bkn's auth tables across store
+// partitions (#222). The suite partitions bkn/bkn.db* per account
+// identity, but users/orgs/memberships/sessions are server-global
+// state: a token minted while partition A was active must still verify
+// — and its user and session rows must still resolve — after the swap
+// parks A and activates B. bkn_store_switch calls
+// bkn_auth_union_merge() after the file moves, while the bkn is still
+// stopped: every parked partition's auth rows are upserted into the
+// incoming store, so the ACTIVE partition always holds the union of
+// auth state. Only the active partition ever receives auth writes and
+// every switch re-unions, which keeps that invariant without touching
+// record data — collections/records stay partitioned exactly as before.
+// The JWT secret itself is pinned suite-wide via BKN_AUTH_SECRET in
+// service_spawn (bkn/auth.secret), so signatures verify in every
+// partition; the auth.jwt_secret kv row is merged too for bkn builds
+// that predate the env override.
+
+// DDL for a destination partition that does not exist yet. The store
+// tables come first, verbatim from bkn_adopt_unclaimed's strings, so a
+// merge-created bkn.db still counts as a recognized store (records
+// table present, DDL text identical) if a later adopt_unclaimed_store
+// runs before bkn's own storeOpen fills in the rest of the schema.
+// Nothing reads the file between this merge and that restart.
+func part_auth_schema() (s) {
+    s = "CREATE TABLE IF NOT EXISTS collections (ns TEXT NOT NULL, name TEXT NOT NULL, normalize TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, PRIMARY KEY (ns, name));"
+    s = s + "CREATE TABLE IF NOT EXISTS records (ns TEXT NOT NULL, coll TEXT NOT NULL, id TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '', doc TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (ns, coll, scope, id));"
+    s = s + "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, type TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', public INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);"
+    s = s + "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'user', disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+    s = s + "CREATE TABLE IF NOT EXISTS orgs (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL);"
+    s = s + "CREATE TABLE IF NOT EXISTS memberships (org_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (org_id, user_id));"
+    s = s + "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL, org TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '');"
+    return
+}
+
+// Upsert one attached partition's auth tables into the open destination
+// (main). Runs while the bkn is stopped, so no server holds either file.
+// Semantics per table:
+//   users        — new rows insert; existing ids take the source's
+//                  credentials/profile but disabled stays monotonic
+//                  (MAX) so a disable in any partition is never undone.
+//                  A source row whose email is already bound to a
+//                  DIFFERENT id is skipped by OR IGNORE — the email maps
+//                  to one account and the duplicate cannot be merged.
+//   orgs         — insert-only; slug conflicts keep the destination's
+//                  row (same duplicate-identity edge as users).
+//   memberships  — REPLACE on (org_id,user_id): roles converge to the
+//                  last-merged partition's value.
+//   sessions     — new rows insert; on id conflict only revoked_at
+//                  propagates, and only '' → timestamp: a rotated or
+//                  logged-out session can never be resurrected by a
+//                  stale copy in another partition.
+//   kv           — only auth.jwt_secret, REPLACE: for bkn builds without
+//                  BKN_AUTH_SECRET support the partitions still
+//                  converge on one signing secret over successive
+//                  switches (the env pin makes this moot on new bkn).
+func part_merge_src(ddb) (rc) {
+    rc = 0
+    rc = sqlite_exec(ddb, "INSERT OR IGNORE INTO users (id, email, password_hash, name, role, disabled, created_at, updated_at) SELECT id, email, password_hash, name, role, disabled, created_at, updated_at FROM src.users")
+    if rc != 0 { return rc }
+    rc = sqlite_exec(ddb, "UPDATE users SET password_hash = (SELECT s.password_hash FROM src.users s WHERE s.id = users.id), name = (SELECT s.name FROM src.users s WHERE s.id = users.id), role = (SELECT s.role FROM src.users s WHERE s.id = users.id), disabled = MAX(users.disabled, (SELECT s.disabled FROM src.users s WHERE s.id = users.id)), updated_at = (SELECT s.updated_at FROM src.users s WHERE s.id = users.id) WHERE id IN (SELECT id FROM src.users)")
+    if rc != 0 { return rc }
+    rc = sqlite_exec(ddb, "INSERT OR IGNORE INTO orgs (id, slug, name, created_at) SELECT id, slug, name, created_at FROM src.orgs")
+    if rc != 0 { return rc }
+    rc = sqlite_exec(ddb, "INSERT OR REPLACE INTO memberships (org_id, user_id, role, created_at) SELECT org_id, user_id, role, created_at FROM src.memberships")
+    if rc != 0 { return rc }
+    rc = sqlite_exec(ddb, "INSERT OR IGNORE INTO sessions (id, user_id, token_hash, org, expires_at, created_at, revoked_at) SELECT id, user_id, token_hash, org, expires_at, created_at, revoked_at FROM src.sessions")
+    if rc != 0 { return rc }
+    rc = sqlite_exec(ddb, "UPDATE sessions SET revoked_at = (SELECT s.revoked_at FROM src.sessions s WHERE s.id = sessions.id) WHERE revoked_at = '' AND EXISTS (SELECT 1 FROM src.sessions s WHERE s.id = sessions.id AND s.revoked_at != '')")
+    if rc != 0 { return rc }
+    rc = sqlite_exec(ddb, "INSERT OR REPLACE INTO kv (key, value, type, description, public, updated_at) SELECT key, value, type, description, public, updated_at FROM src.kv WHERE key = 'auth.jwt_secret'")
+    return rc
+}
+
+// Merge every parked partition's auth tables into the ACTIVE bkn.db.
+// lastfile names the partition file that was just parked (the outgoing
+// identity's "<key>.db") — it merges LAST so the freshest auth writes
+// win row conflicts. Returns "" on success or a short diagnostic;
+// callers report it — a merge failure never blocks the switch itself.
+func bkn_auth_union_merge(lastfile) (msg) {
+    msg = ""
+    adir := suite_home() + "/bkn/accounts"
+    if !is_dir(adir) { return msg }
+    names := dir_names_prefixed(adir, "")
+    dbs := []string{}
+    i := 0
+    while i < len(names) {
+        n := names[i]
+        if has_suffix(n, ".db") && n != lastfile {
+            dbs = append(dbs, n)
+        }
+        i = i + 1
+    }
+    if has_suffix(lastfile, ".db") && file_size(adir + "/" + lastfile) >= 0 {
+        dbs = append(dbs, lastfile)
+    }
+    if len(dbs) == 0 { return msg }
+    ddb := sqlite_open(bkn_db())
+    if ddb == 0 {
+        return "could not open the local store to converge auth state; "
+    }
+    sqlite_exec(ddb, "PRAGMA busy_timeout = 5000")
+    if sqlite_exec(ddb, part_auth_schema()) != 0 {
+        sqlite_close(ddb)
+        return "could not prepare the local store for auth merge; "
+    }
+    failed := 0
+    i = 0
+    while i < len(dbs) {
+        sp := adir + "/" + dbs[i]
+        if sqlite_exec(ddb, "ATTACH DATABASE ? AS src", []string{sp}) != 0 {
+            failed = failed + 1
+        } else {
+            chk := sqlite_query(ddb, "SELECT COUNT(*) AS c FROM src.sqlite_master WHERE type='table' AND name='users'")
+            has := false
+            if chk != "" {
+                cnt := parse(chk, []CntRow{})
+                if len(cnt) > 0 && cnt[0].c > 0 { has = true }
+            }
+            if has && part_merge_src(ddb) != 0 { failed = failed + 1 }
+            sqlite_exec(ddb, "DETACH DATABASE src")
+        }
+        i = i + 1
+    }
+    sqlite_close(ddb)
+    if failed > 0 {
+        msg = "auth state merge skipped " + str(failed) +
+            " unreadable partition(s); "
+    }
+    return msg
+}
