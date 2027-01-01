@@ -23,7 +23,7 @@ because its `update` crashes too), and Tasks and Chat 0.2.2 start on 22.04 and
 | Have the owner and a non-technical person try it on real files | missing |
 | Try files from Microsoft Excel, both ways | missing |
 | Sorting | missing |
-| Check that charts, pivot tables, macros and pictures survive a save | missing |
+~~Check that charts, pivot tables, macros and pictures survive a save~~ — done 2027-01-01: round-trip tested on real sample files (openpyxl charts+pictures, LibreOffice UNO pivot tables) — open in Sheets, edit a cell, save, diff every zip part. Charts, pictures, drawings and all five pivot/cache parts survive byte-identical, the worksheet's drawing reference node and rels survive, only the edited sheet and workbook.xml (forced recalc) change, and LibreOffice still opens the result with the edit in it. .xlsm macro files are refused loudly at open and never touched. The open-time warning already offers "Work on a copy" as the default-safe path | done |
 | Saving a large file stops the window for up to about a second | reproduced |
 
 ## Next: no terminal
