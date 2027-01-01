@@ -55,12 +55,31 @@ published that day). Screenshots of every step were kept.
   PATH. Apps still open because the launcher falls back to the default
   location, but a person typing `machin-365` in an old terminal would not find
   it until they open a new one.
-- The measurement launched the window from the binary inside a virtual
+- ~~The measurement launched the window from the binary inside a virtual
   display, because a container has no application menu. The menu entry is
   installed (`machin-launcher.desktop`) but its click-through was not part of
-  the run.
+  the run.~~ Closed 2027-01-01 — see below.
 - A count of zero shows it *can* be done. Nobody non-technical has tried it
   yet — that is the next measurement, per "How to measure it" below.
+
+## Menu click-through (measured 2027-01-01)
+
+The gap the first run skipped, closed on a clean Ubuntu 24.04 container with a
+real XFCE desktop (xfce4-session on Xvfb, xfwm managing windows), suite 0.8.0
+and Tasks 0.3.1 exactly as published, driven by mouse clicks only:
+
+1. The one install command wrote the `Machin 365` menu entry; `machin-365
+   install tasks` added `Tasks`. Both appear under **Applications → Office**
+   ([menu shot](north-star-menu/2-office-submenu.png)).
+2. Clicking **Machin 365** opens the launcher window, decorated by the window
+   manager, version 0.8.0 ([shot](north-star-menu/3-launcher-opened.png)).
+3. Clicking **Tasks** opens the app, rendered and interactive
+   ([shot](north-star-menu/4-tasks-opened.png)).
+
+**Result: pass — the menu path needs no terminal either.** Honest scope note:
+the clicks were synthetic (xdotool against screenshots), not a human hand, and
+XFCE is one desktop of many — GNOME and KDE read the same `.desktop` files,
+but only XFCE is measured.
 
 ## How to measure it
 
